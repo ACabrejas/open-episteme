@@ -1,0 +1,2 @@
+# Optional: Install only if enabling the msgboard / workspace coordination adapter
+msgboard @ git+https://github.com/huggingface/msgboard@5180cfec173cfc3224d4461b9f18e0fe63bf0295

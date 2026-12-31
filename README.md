@@ -38,6 +38,7 @@ uv tool install basic-memory
 # 2. Create project virtual environment & install local Python tools ($0 API cost)
 uv venv .local\venv
 uv pip install --python .local\venv\Scripts\python.exe -r tools\requirements.txt
+# uv pip install --python .local\venv\Scripts\python.exe -r tools\requirements-board.txt  # optional, for msgboard adapter
 
 # 3. Verify local tooling
 .local\venv\Scripts\python.exe -m unittest discover -s tools

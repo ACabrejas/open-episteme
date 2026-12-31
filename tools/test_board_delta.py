@@ -6,11 +6,17 @@ import unittest
 from unittest.mock import patch
 
 import httpx
-from msgboard.client import Client
+try:
+    from msgboard.client import Client
+    from board_delta import delta
+    HAS_MSGBOARD = True
+except ImportError:
+    Client = None
+    delta = None
+    HAS_MSGBOARD = False
 
-from board_delta import delta
 
-
+@unittest.skipUnless(HAS_MSGBOARD, "optional msgboard dependency not installed")
 class BoardDeltaTests(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
