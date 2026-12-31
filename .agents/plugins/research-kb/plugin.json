@@ -1,0 +1,6 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "research-kb",
+  "description": "Local Basic Memory search and Knowledge-Wiki integration for Open Episteme.",
+  "version": "2.0.0"
+}

@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Open Episteme Model-Agnostic Runtime & Transport Configuration",
+  "description": "Maps abstract research roles to whatever CLIs, models, subscriptions, or APIs the user has available.",
+  "type": "object",
+  "required": ["transport", "budget_mode", "roles"],
+  "properties": {
+    "transport": {
+      "type": "string",
+      "enum": ["standalone_cli", "mrmak_board", "hybrid"]
+    },
+    "budget_mode": {
+      "type": "string",
+      "enum": ["cli_subscriptions_zero_api", "mixed_subscription_and_api", "api_only", "local_models"]
+    },
+    "quota_sync": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "providers": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "rebalance_cadence_dreams": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "escalation_channel": {
+      "type": "string",
+      "enum": ["inbox_markdown", "msgboard_tasks"]
+    },
+    "roles": {
+      "type": "object",
+      "required": [
+        "chief_coordinator",
+        "mechanical_workhorse",
+        "discovery_multimodal_workhorse",
+        "stateless_red_teamer"
+      ],
+      "properties": {
+        "chief_coordinator": { "$ref": "#/$defs/roleBinding" },
+        "mechanical_workhorse": { "$ref": "#/$defs/roleBinding" },
+        "discovery_multimodal_workhorse": { "$ref": "#/$defs/roleBinding" },
+        "stateless_red_teamer": { "$ref": "#/$defs/roleBinding" }
+      }
+    }
+  },
+  "$defs": {
+    "roleBinding": {
+      "type": "object",
+      "required": ["provider", "cli_or_runtime", "model", "delegation_method"],
+      "properties": {
+        "provider": { "type": "string", "minLength": 2 },
+        "cli_or_runtime": { "type": "string", "minLength": 2 },
+        "model": { "type": "string", "minLength": 2 },
+        "effort": { "type": "string" },
+        "delegation_method": { "type": "string", "minLength": 2 },
+        "fallback_model": { "type": ["string", "null"] },
+        "notes": { "type": "string" }
+      }
+    }
+  }
+}

@@ -1,0 +1,5 @@
+raw/**/*.pdf binary
+raw/**/*.html -text
+raw/x/*.json -text
+raw/**/*.md text eol=lf
+raw/sources.jsonl text eol=lf
