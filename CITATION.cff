@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use Open Episteme or its autonomous research methodology in your work, please cite it using the metadata below."
+type: software
+title: "Open Episteme"
+abstract: "A topic- and model-agnostic autonomous research framework bringing frontier-lab cyclic inquiry (Wake -> Dream -> Tournament), interactive contour-condition scoping, deterministic zero-token citation verification, compounding Basic Memory Knowledge-Wikis, and anti-neuroticism periodic red-teaming to non-numerical and mixed-methods sciences."
+authors:
+  - family-names: "Cabrejas Egea"
+    given-names: "Alvaro"
+repository-code: "https://github.com/ACabrejas/open-episteme"
+url: "https://github.com/ACabrejas/open-episteme"
+license: Apache-2.0
+version: "0.1.0"
+date-released: "2026-12-31"
+keywords:
+  - autonomous-research
+  - multi-agent-systems
+  - knowledge-wiki
+  - citation-verification
+  - scientific-methodology
+  - epistemic-calibration

@@ -45,3 +45,9 @@ uv pip install --python .local\venv\Scripts\python.exe -r tools\requirements.txt
 ```
 
 Then open your preferred CLI agent in this repository and describe what you want to investigate—`AGENTS.md` automatically engages the interactive **Project Scoping** workflow (`project-scoping/SKILL.md`).
+
+---
+
+## License & Citation
+
+Licensed under the **Apache License 2.0**—see [LICENSE](LICENSE) and [NOTICE](NOTICE). If you use Open Episteme or adapt its `Wake -> Dream -> Tournament` methodology in research, policy, or engineering work, please cite it via [CITATION.cff](CITATION.cff).
