@@ -38,6 +38,11 @@ def _sample_project_config(
         "project_slug": slug,
         "title": "Demo Topic Investigation",
         "status": "ready_for_wave_1",
+        "language": {
+            "working_language": "English",
+            "source_languages": ["English"],
+            "keep_verbatim_quotes_in_source_language": True,
+        },
         "owner_signoff": {
             "approved": approved,
             "approved_at": "2026-12-31T12:00:00Z" if approved else None,
@@ -479,6 +484,26 @@ class CheckReadinessTests(unittest.TestCase):
 
             res_unsigned = check_readiness.check_readiness(root, allow_unsigned=True)
             self.assertTrue(res_unsigned["ok"], res_unsigned["errors"])
+
+    def test_non_english_working_language_passes_and_missing_language_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _build_valid_fixture(root, approved=True)
+            cfg = json.loads((root / "config/project.json").read_text(encoding="utf-8"))
+            cfg["language"] = {
+                "working_language": "Spanish",
+                "source_languages": ["Spanish", "English", "French"],
+                "keep_verbatim_quotes_in_source_language": True,
+            }
+            (root / "config/project.json").write_text(json.dumps(cfg), encoding="utf-8")
+            res_es = check_readiness.check_readiness(root, allow_unsigned=False)
+            self.assertTrue(res_es["ok"], res_es["errors"])
+
+            del cfg["language"]
+            (root / "config/project.json").write_text(json.dumps(cfg), encoding="utf-8")
+            res_missing = check_readiness.check_readiness(root, allow_unsigned=False)
+            self.assertFalse(res_missing["ok"])
+            self.assertTrue(any("language" in e for e in res_missing["errors"]))
 
     def test_detects_placeholders_missing_decision_missing_dir_and_bad_config(self):
         with tempfile.TemporaryDirectory() as tmp:

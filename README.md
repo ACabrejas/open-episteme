@@ -1,68 +1,134 @@
 # Open Episteme
 
-**Frontier-lab autonomous research loops (`Wake -> Dream -> Tournament`), compounding verified Knowledge-Wikis, and periodic red-teaming—generalized for any discipline, any scale, and any model/CLI stack.**
+**A structured research workspace that turns AI coding and research assistants into a careful, source-verified investigation team—in any language and on any topic.**
 
-Frontier AI labs have converged on cyclic autonomous research architectures (parallel extraction, offline consolidation/"dreaming," competitive hypothesis tournaments, deterministic provenance checks, and adversarial evaluation) initially demonstrated in code and mathematics. **Open Episteme** translates those mechanics to **non-numerical and mixed-methods sciences**—policy, macro-strategy, economics, law, history, institutional analysis, life sciences, and technical trade studies—where there is no compiler or unit test to catch citation widening, circular echo chambers, publication lag, corpus runaway, or epistemic paralysis.
+When AI writes software, a compiler or test suite immediately tells it when something is broken. In policy, economics, law, history, medicine, or industrial strategy, there is no compiler. Left to run on its own, an AI researcher can misquote a PDF, count the same underlying study five times through news coverage, drift into trivia, or quietly hide contradicting evidence.
+
+**Open Episteme** supplies the missing guardrails. You open this folder with whichever AI assistant CLI you already use, answer a short setup conversation starting with your preferred language, and let the system run structured, multi-session research rounds. Every source is saved untouched in a local archive, every quote and page number is verified automatically by a local script, disagreements stay visible instead of being smoothed over, and **nothing is drafted until you review the evidence and say go.**
+
+---
+
+## How a Project Runs
+
+Whether you are a policy analyst, researcher, scientist, or strategist with no AI background, the process follows five straightforward steps:
+
+1. **Choose your language & set the boundaries**
+   The very first question asks which **working language** you want to use (and whether sources may also be gathered in other languages, such as working in Spanish or French while pulling international English papers). Next, the assistant interviews you in plain language about your goal, who will read the result, what counts as out of scope, and what assumptions you want tested rather than taken for granted. No searching starts until you review and approve the setup.
+
+2. **Gather & verify evidence from multiple angles**
+   Research runs in focused rounds across distinct tracks so the team does not get tunnel vision. Depending on your topic, it can combine hard baseline documents (official statistics, laws, audited filings, peer-reviewed papers) with timely current reporting, technical essays, and forward-looking scenarios—clearly labeling what is observed fact, what is an emerging signal, and what is a forecast.
+   - Pure press summaries or consultancy recaps are traced back to the original document whenever it is publicly available.
+   - Original analytical essays, specialist newsletters, interviews, and investigative news reporting are kept in their own right when their insight or reporting *is* the primary evidence, while linked back to any underlying study so the same finding is never counted twice.
+
+3. **Organize, clean up & challenge the conclusions**
+   Whenever unread sources build up, new searching pauses automatically so existing notes are cleaned up and folded into readable topic summaries. At regular intervals, a **fresh independent reviewer**—briefed on your target reader's perspective and carrying no memory of prior debates—challenges the emerging conclusions with one rival explanation, at most two concrete evidence-backed objections, and one blind spot.
+
+4. **Check progress & narrow down**
+   Every few rounds, the lead assistant gives you a concise strategic briefing on what has actually changed and what is still missing. Once broad searching stops turning up genuinely new insights, you can switch into a short, bounded wrap-up round to close the remaining gaps, map competing scenarios, and test the practical feasibility of candidate options—ending in an automatic pause.
+
+5. **Human-gated drafting**
+   The system never declares research finished and never writes prose into `deliverables/` on its own. Drafting begins only when you inspect the compiled evidence map and explicitly unlock it.
+
+---
+
+## Behind the Curtains: How the Engine Actually Works
+
+If you want to know what this repository actually executes mechanically underneath those five steps—and where the main design ideas come from—here is the plain-English breakdown:
+
+1. **Setup compiled into checked config files (`config/project.json`, `config/runtime.json`, `WORKFLOW_SPEC.md`)**
+   Instead of relying on chat history that fades over long sessions, your onboarding answers—including your working language, scope boundaries, explicit off-topic reject examples, and available AI tools—are written into structured files. A local validation script (`tools/check_readiness.py`) blocks the start of research until every required setting is filled in and you have given explicit sign-off.
+
+2. **Immutable local archive & automated quote verification (`raw/`, `tools/ingest_source.py`, `tools/verify_citations.py`)**
+   Every downloaded PDF, web page, small chart table, or news/social post is deduplicated by URL and cryptographic hash (`SHA-256`), saved permanently in `raw/` (never edited or deleted), and converted to page-marked Markdown. Every claim in the knowledge base must point to an exact document and page (such as `[SRC-0042, p. 14]`). A plain local Python script checks every citation ID, page number, and verbatim quote directly against the archived text—without calling an AI model. *(Inspired by the inspectable provenance goals of [OpenAI Deep Research](https://openai.com/index/introducing-deep-research/), enforced locally.)*
+
+3. **Parallel specialists writing to a shared Markdown knowledge base (`kb/`, indexed by `Basic Memory`)**
+   Rather than stuffing hundreds of documents into one conversation, a single lead coordinator fans work out to short-lived parallel helpers that write straight to disk and return brief summaries. Work is split into four focused roles—**Extractor** (records source observations blind to policy pitches), **Resolver** (chases specific evidence gaps), **Analyzer** (compares findings across sources inside capped topic hubs), and **Organizer** (maintains links and tidies bloat)—all indexed locally for fast semantic search via [Basic Memory](https://github.com/basicmachines-co/basic-memory). *(Adapted from [Anthropic's Knowledge Wiki](https://github.com/anthropics/claude-quickstarts/tree/main/managed-agents/knowledge-wiki) and [Multi-Agent Research System](https://www.anthropic.com/engineering/multi-agent-research-system), building directly on `multi-agent-research-kb`.)*
+
+4. **Search-then-Consolidation rhythm with overload brakes (`tools/batch_manifest.py`, `tools/corpus_health.py`)**
+   Work alternates between active discovery rounds (*Wake*) and quiet synthesis/cleanup rounds (*Dream*), inspired by offline memory consolidation. A shared batch ledger enforces hard ceilings on unprocessed sources and topic-file counts: if unread material piles up, discovery locks automatically until consolidation catches up. Every search round also runs a lightweight quality audit (checking metadata, citations, duplicate origins, and raw-text spot checks), while a local portfolio health script flags subtle drift—such as over-relying on one website, letting timely signals drop to zero, or letting summary files grow stale.
+
+5. **Competing hypotheses & balanced independent review (`kb/hypotheses.md`, `notes/GATEKEEPER_PERSONA.md`)**
+   Findings are organized around competing propositions that are promoted, narrowed, or retired as evidence arrives rather than defending a single initial story *(drawing on [Google DeepMind's AI Co-Scientist](https://deepmind.google/blog/co-scientist-a-multi-agent-ai-partner-to-accelerate-research/))*. Every few rounds—and before major pivots—a fresh stateless reviewer (ideally from a different model family when available) evaluates the emerging synthesis through a single composite persona representing your real decision-makers. The coordinator evaluates the critique **once** under explicit filtering rules that keep concrete factual, logical, or feasibility catches while ignoring perfectionist nitpicking or circular back-and-forth debates.
+
+6. **Model- and workspace-agnostic routing (`tools/check_quotas.py`)**
+   The framework never hardcodes a single AI vendor. During setup, it detects whichever assistant CLIs you have installed, maps four abstract jobs (lead coordinator, structured workhorse, open-ended/visual researcher, independent reviewer) to the tools you actually have, tracks observed usage rates across rounds, and runs standalone on your local machine—with optional workspace/board plugins enabled only if you opt in.
 
 ---
 
 ## Current Status
 
-- **Implemented & Battle-Tested (Stages 0–3 — `36` passing unit tests):** Interactive scoping & readiness gate (`tools/check_readiness.py`), content-addressed primary ingestion (`tools/ingest_source.py`, `tools/ingest_x.py`, plus pluggable external/queryable news-feed contract), mechanical WIP/hub backstops (`tools/batch_manifest.py`), zero-token citation verification (`tools/verify_citations.py`), zero-token portfolio health & drift telemetry (`tools/corpus_health.py`), empirical rolling quota burn-rate & reset-confirmation tracking (`tools/check_quotas.py --record-history`), mandatory post-Wake `W6` mechanical hygiene, periodic + prospective pre-pivot stateless red-teaming, scheduled zero-discovery consolidation dreams, saturation checkpoints, and bounded pre-drafting refinement (Thematic / Scenario / Feasibility views + quarantined backstage speculative stress-testing).
-- **Intentionally Pending (Stage 4 — Drafting Layer):** Multi-tier flagship report drafting, derivative brief distillation, and interactive lens-explorer generation hooks are not yet implemented; they will be distilled and added after live end-to-end flagship drafting validation.
+- **Ready & Tested (Stages 0–3, automated test suite passing):** Interactive multilingual project setup and readiness gate, local content-addressed archiving and automated quote verification, search/consolidation loops with overload brakes, portfolio health and drift checks, usage-rate tracking, post-round quality audits, periodic and pre-pivot independent reviews, saturation check-ins, and bounded pre-drafting synthesis (thematic, scenario, and feasibility maps).
+- **In Progress (Stage 4 — Drafting & Viewer Layer):** Automated multi-tier report drafting, shorter derived briefs, and an interactive browser-based evidence explorer are intentionally not finalized here yet; they will be added after full end-to-end validation on a live flagship report.
 
 ---
 
-## How It Works (4-Stage Lifecycle)
+## How the Pieces Fit Together
 
-0. **Interactive Scoping & Contour-Condition Compilation (`.agents/skills/project-scoping/SKILL.md`):**
-   Clone or instantiate this template repository and open a chat in **any** coding/research CLI (`Codex`, `Antigravity`, `Claude Code`, `OpenCode`, etc.). Instead of rushing into shallow web searches and burning tokens on slop, the onboarding agent leads an adaptive, option-driven scoping dialogue to nail down:
-   - Your mandate, decision-maker criteria (`notes/GATEKEEPER_PERSONA.md`), and **Anti-Neuroticism Adjudication Filter**.
-   - Core research questions, deliverable architecture, hard constraints (`LOCKED`), and testable starting premises (`OWNER_HYPOTHESIS`).
-   - Hyperparameters (`config/project.json`): scale & mechanical backstop caps, active epistemic bands (`Band 1` hard baseline / `Band 2` fast signals / `Band 3` conditioned forecasts) with explicit **fast-signal channel floors**, optional **quarantined backstage speculative stress-testing** (`notes/backstage-*.md`), domain hub taxonomy, orthogonal `Open-Within-Category` discovery tracks, lifecycle check-in/consolidation cadences, and a concrete **Negative Anti-Drift Filter (`TIER C` reject list)**.
-   - Model-agnostic runtime & transport routing (`config/runtime.json`): auto-probes installed CLIs and live quota headroom (`tools/check_quotas.py`) and maps abstract execution roles to whatever models/subscriptions/APIs you actually have—running **standalone** out of the box, with optional `msgboard` / workspace adapters auto-enabled only if present.
-   - Compiles the project workspace to **whatever depth your problem demands** and enforces a deterministic pre-flight check (`tools/check_readiness.py`) + explicit **User Sign-Off** before Wave 1 can launch.
+```text
+                        Project Owner (You)
+                                |
+                    Lead Research Coordinator
+                    /                       \
+         Parallel Research Helpers    Fresh Independent Reviewer
+                    \                       /
+                       Shared Local Workspace
+          raw/            kb/            notes/        deliverables/
+     untouched archive  verified wiki  living maps   authorized drafts
+                          |
+                 Local Python Tools & Basic Memory
+```
 
-1. **Stage 1 — Broad Autonomous `Wake -> Dream -> Tournament` Discovery (`.agents/skills/research-loop/SKILL.md`):**
-   - **Immutable Primary Archive (`raw/`):** Content-addressed (`SHA-256` + normalized URL) PDF, HTML, `<5 MB` plot CSV/JSON, and isolated fast-signal channels (X, Substacks, practitioner posts, pluggable queryable news feeds) with pre-ingestion existing-KB screening and a strict **1-hop upstream primary rule**.
-   - **Mechanical Backstops & Portfolio Health Telemetry (`tools/batch_manifest.py`, `tools/corpus_health.py`, `tools/check_quotas.py`):** Enforces configurable WIP/hub/backlog ceilings (`[BACKSTOP: DISCOVERY LOCKED]`), quarantines `TIER C` noise before deep extraction, detects silent Band-2/3 starvation, single-host path-of-least-resistance drift, control-doc staleness, hub/map bloat, and legacy schema drift at `0` LLM tokens, and logs empirical `pp / Wake` quota burn + reset confirmation.
-   - **Compounding Synthesis Hierarchy & Mandatory `W6` Hygiene (`kb/` + `notes/`):** Per-source extracts (`kb/sources/`, `kb/metrics/`) $\rightarrow$ capped canonical hubs $\rightarrow$ post-Wake mechanical `W6` hygiene audit $\rightarrow$ scheduled zero-discovery Structural Consolidation Dreams (`every 10–12 Dreams`) $\rightarrow$ competitive `kb/hypotheses.md` $\rightarrow$ `notes/LANDSCAPE_MAP.md` $\rightarrow$ `notes/CURRENT_SYNTHESIS.md`.
-   - **Deterministic `0`-Token Verification (`tools/verify_citations.py`):** Verifies every `[SRC-xxxx, p. N]` ID, page range, non-empty text layer, and verbatim quoted substring across `kb/` and living synthesis documents across all three epistemic bands.
-   - **Single Chief + Periodic Stateless Red-Teamer:** One Chief Coordinator owns loop coherence, challenged every $N$-th Dream by a fresh stateless critic embodying `notes/GATEKEEPER_PERSONA.md` (1 rival thesis, `<= 2` concrete objections, 1 blind spot), adjudicated once under the Anti-Neuroticism Filter.
+| Role / Component | What It Does |
+| :--- | :--- |
+| **You (Project Owner)** | Choose the language, define the question and audience, resolve major strategic trade-offs, and unlock drafting when ready. |
+| **Lead Coordinator** | Guides the investigation across sessions, assigns parallel work, reconciles disagreements, and delivers concise briefings. |
+| **Research Helpers** | Short-lived workers that fetch, triage, extract, compare, or verify assigned sources directly on disk (they never spawn nested sub-workers). |
+| **Independent Reviewer** | Starts fresh with no prior chat bias, challenges emerging conclusions from your audience's perspective, and states what evidence would resolve each objection. |
+| **Local Python Tools** | Archive sources, manage work queues, check every citation and verbatim quote against `raw/`, and flag corpus drift locally without calling an AI model. |
 
-2. **Stage 2 — Saturation & Pivot Gate (Scheduled Strategic Check-Ins):**
-   Every `6–9` Dreams, the Chief emits a **Strategic-POV Check-In** (*intelligence, not an entry list*): marginal novelty of the last 3 waves, Band 1/2/3 balance (`corpus_health.py`), empirical quota runway, and top blind spots. When broad sweeping hits diminishing returns, the loop raises an Owner pivot checkpoint (*Continue Broad* | *Consolidate Only* | *Transition to Bounded Pre-Drafting Refinement*).
+Runs **standalone** out of the box with any coding/research CLI (`Codex`, `Antigravity`, `Claude Code`, `OpenCode`, etc.). Optional multi-agent workspace and message-board integrations activate only if detected and selected during setup.
 
-3. **Stage 3 — Bounded Pre-Drafting Refinement (Finite Contract -> Hard Stop):**
-   Replaces open-ended sweeping with a strictly bounded closing contract: zero-discovery KB debt cleanup $\rightarrow$ **Prospective Pre-Campaign Adversarial Plan Review** (`stateless_red_teamer` checking existing `kb/` to prevent re-harvesting, catch false baseline premises, and expose missing stress-tests *before* spending worker tokens) $\rightarrow$ 2–3 bounded `Open-Within-Category` gap-closing Wakes building linked architecture rows incrementally (`THEMATIC_SYNTHESIS_MAP`, `SCENARIO_MATRIX`, `FEASIBILITY_MATRIX`, strictly separating elapsed vs. mandated vs. proposed clocks) $\rightarrow$ holistic Architecture Red-Team + manual leakage check $\rightarrow$ **HARD STOP (PAUSED)** for Owner review.
+---
 
-4. **Stage 4 — Owner-Gated Drafting Phase (`NO_PREMATURE_DRAFTING` — Pending Plug-In):**
-   Autonomous research **never** self-declares victory or writes prose into `deliverables/`. Drafting unlocks strictly upon explicit Owner authorization after reviewing the Stage 3 architecture. *(Multi-tier Drafting & Explorer Engine plug-in pending live flagship validation.)*
+## Lineage, Inspirations & Further Reading
+
+Open Episteme evolved directly out of **[multi-agent-research-kb](https://github.com/ACabrejas/multi-agent-research-kb)**, folding its local archive, verification scripts, and Markdown wiki into a general, standalone, multilingual workflow. Several core patterns adapt or build on public research designs:
+
+| Source / Project | Idea Adapted or Used |
+| :--- | :--- |
+| **[multi-agent-research-kb](https://github.com/ACabrejas/multi-agent-research-kb)** | Predecessor backbone supplying the immutable local archive, batch ledger, citation verifier, and Markdown wiki layout. |
+| **[Anthropic — Knowledge Wiki quickstart](https://github.com/anthropics/claude-quickstarts/tree/main/managed-agents/knowledge-wiki)** | Splitting knowledge-base work into four focused roles (*Extractor*, *Resolver*, *Analyzer*, *Organizer*). |
+| **[Anthropic — Multi-agent research system](https://www.anthropic.com/engineering/multi-agent-research-system)** | Fanning independent searches across parallel workers that write findings to disk and return brief summaries to a lead coordinator. |
+| **[OpenAI — Deep Research](https://openai.com/index/introducing-deep-research/)** | Making multi-step conclusions inspectable and traceable back to exact primary documents. |
+| **[Google DeepMind — AI Co-Scientist](https://deepmind.google/blog/co-scientist-a-multi-agent-ai-partner-to-accelerate-research/)** | Generating, critiquing, and evolving competing hypotheses rather than confirming a single narrative. |
+| **[Basic Memory](https://github.com/basicmachines-co/basic-memory)** | Local Markdown knowledge-graph indexing and semantic search across `kb/`. |
+| **[uv](https://docs.astral.sh/uv/)** | Fast local Python environment and tool installer. |
+| **[Mr. Mak Workspace](https://github.com/witnesstodark/mr-mak-workspace) & [Hugging Face msgboard](https://github.com/huggingface/msgboard)** | Optional orchestration and coordination adapters for visible multi-agent workspaces (not required for standalone use). |
 
 ---
 
 ## Quick Start
 
+Requires Python 3.12+ (managed via [uv](https://docs.astral.sh/uv/)) and whichever AI assistant CLI you prefer. The local tools run directly on your machine; AI research steps use the assistant CLI you open in this repository.
+
 ```powershell
-# 1. Install local Basic Memory (and optional twitter-cli for fast-signal X research)
+# 1. Install local Basic Memory (and optionally twitter-cli if your topic uses social signals)
 uv tool install basic-memory
 # uv tool install twitter-cli   # optional
 
-# 2. Create project virtual environment & install local Python tools ($0 API cost)
+# 2. Create the local Python environment and install verification & archive tools
 uv venv .local\venv
 uv pip install --python .local\venv\Scripts\python.exe -r tools\requirements.txt
-# uv pip install --python .local\venv\Scripts\python.exe -r tools\requirements-board.txt  # optional, for msgboard adapter
+# uv pip install --python .local\venv\Scripts\python.exe -r tools\requirements-board.txt  # optional board adapter
 
-# 3. Verify local tooling
+# 3. Verify that the local tools work
 .local\venv\Scripts\python.exe -m unittest discover -s tools
-.local\venv\Scripts\python.exe tools\check_quotas.py
-.local\venv\Scripts\python.exe tools\corpus_health.py
 ```
 
-Then open your preferred CLI agent in this repository and describe what you want to investigate—`AGENTS.md` automatically engages the interactive **Project Scoping** workflow (`project-scoping/SKILL.md`).
+Then open your preferred AI assistant CLI in this folder and say hello (in whichever language you want to work in). `AGENTS.md` automatically begins the guided setup interview, starting by confirming your working language before configuring the project.
 
 ---
 
 ## License & Citation
 
-Licensed under the **Apache License 2.0**—see [LICENSE](LICENSE) and [NOTICE](NOTICE). If you use Open Episteme or adapt its `Wake -> Dream -> Tournament` methodology in research, policy, or engineering work, please cite it via [CITATION.cff](CITATION.cff).
+Licensed under the **Apache License 2.0**—see [LICENSE](LICENSE) and [NOTICE](NOTICE). If you use or adapt Open Episteme in research, policy, or engineering work, please cite it via [CITATION.cff](CITATION.cff).

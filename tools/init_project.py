@@ -164,6 +164,7 @@ def main() -> int:
 
     hub_dirs: list[str] = []
     slug = args.project.strip() if args.project else ""
+    working_language: str | None = None
 
     if args.from_config:
         cfg_path = Path(args.from_config)
@@ -178,6 +179,9 @@ def main() -> int:
         raw_hubs = cfg.get("hub_directories")
         if isinstance(raw_hubs, list):
             hub_dirs = [h for h in raw_hubs if isinstance(h, str) and h.strip()]
+        raw_lang = cfg.get("language")
+        if isinstance(raw_lang, dict) and isinstance(raw_lang.get("working_language"), str):
+            working_language = raw_lang["working_language"].strip() or None
 
     try:
         result = init_workspace(
@@ -190,6 +194,8 @@ def main() -> int:
     except ValueError as exc:
         sys.exit(str(exc))
 
+    if working_language:
+        result["working_language"] = working_language
     print(json.dumps(result))
     return 0
 

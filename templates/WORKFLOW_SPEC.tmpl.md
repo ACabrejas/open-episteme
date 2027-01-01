@@ -7,6 +7,10 @@ Engine Reference: [ENGINE.md](ENGINE.md) | Config: [config/project.json](config/
 
 ## 0. Mandate, Scope, Deliverable Horizon & Hard Phase Gate
 
+- **Working Language & Source Languages (`config/project.json -> language`):**
+  - *Working Language (all dialogue, KB notes, synthesis & deliverables):* **{{WORKING_LANGUAGE}}**
+  - *Allowed Source Languages:* {{SOURCE_LANGUAGES}}
+  - *Verbatim Quote Rule:* Keep verbatim quotes inside `"..."` in the original source language paired with {{WORKING_LANGUAGE}} commentary so `tools/verify_citations.py` verifies every excerpt deterministically.
 - **Central Research Question(s):**
   {{CENTRAL_QUESTIONS}}
 - **Trigger, Ultimate Audience & Decision Power:**
@@ -32,7 +36,7 @@ Engine Reference: [ENGINE.md](ENGINE.md) | Config: [config/project.json](config/
   - **`TIER A` (Deep Extract & Analyze):** {{TIER_A_CRITERIA}}
   - **`TIER B` (Fold 1–3 Rows Into Existing Hub):** {{TIER_B_CRITERIA}}
   - **`TIER C` (Quarantine Immediately -> `triaged_skip`):** {{TIER_C_CRITERIA}}
-- **1-Hop Upstream Primary Rule & Existing-KB Pre-Screening:** Screen already-archived `kb/` hubs before ingesting so new waves build atop existing primaries rather than re-harvesting solved ground. Always follow outbound links 1–2 hops upstream to reachable primaries (papers, legal/official texts, datasets, filings, code repos) before calling `tools/ingest_source.py`.
+- **Value-Add Primary Rule & Existing-KB Pre-Screening:** Screen already-archived `kb/` hubs before ingesting so new waves build atop existing primaries rather than re-harvesting solved ground. Replace pure derivative press/aggregator/consultancy recaps 1–2 hops upstream whenever the linked primary (paper, legal/official text, dataset, filing, repo) is publicly reachable. By contrast, archive **original analytical essays, Substacks, technical interviews, practitioner blogs, and original-reporting fast news** *directly as primaries* (`T3_FAST_SIGNAL` or `T2`, Band 2/3) whenever their thesis, forecast, critique, or original reporting is the signal; optionally archive any missing load-bearing upstream document *alongside* (never *instead*) and link both via `cites_same_primary_as` so each empirical claim is counted once.
 - **Open-Within-Category Standard & Fast-Signal Isolation:** Define discovery tracks by causal mechanism, falsifiable question, or transfer test (never prescriptive fixed reading lists or irrelevant geographic filters). Isolate fast-signal / non-academic channels (Substacks, practitioner posts, X, pluggable queryable news feeds) from academic-PDF tracks so workers do not default exclusively to frictionless PDFs.
 
 ---

@@ -1,11 +1,11 @@
 ---
 name: project-scoping
-description: Interactive, option-driven scoping interview and contour-condition compiler for initializing a new Open Episteme research workspace before Wave 1.
+description: Interactive, option-driven scoping interview and project-setup compiler for initializing a new Open Episteme research workspace in the user's chosen language before Wave 1.
 ---
 
-# Project Scoping & Contour-Condition Compiler (`project-scoping`)
+# Project Scoping & Setup Compiler (`project-scoping`)
 
-**Purpose:** Prevent high-token slop by ensuring the research objective, audience criteria, epistemic bands, anti-drift boundaries, and model-agnostic execution stack are rigorously specified and explicitly approved by the user **before** autonomous discovery begins.
+**Purpose:** Prevent unfocused searches and shallow outputs by ensuring the working language, research objective, audience criteria, epistemic bands, anti-drift boundaries, and model-agnostic execution stack are rigorously specified and explicitly approved by the user **before** autonomous discovery begins.
 
 ## Operating Discipline
 
@@ -13,6 +13,16 @@ description: Interactive, option-driven scoping interview and contour-condition 
 - **Adaptive interview, not a rigid questionnaire dump:** Read whatever brief the user supplies first. Diagnose what is already clear vs. ambiguous, challenge unexamined premises directly, and ask only the highest-leverage unresolved questions in structured groups (using concrete options with recommended defaults and trade-offs so the user never invents methodology from scratch).
 - **Complexity-proportional depth (NO arbitrary length cap):** Never force a complex institutional investigation into a shallow 1-page summary, and never pad a short focused brief with unnecessary bureaucracy. Every specification artifact should be as detailed as required to eliminate ambiguity.
 - **No silent assumptions:** If you propose a default hyperparameter, state its trade-off clearly and obtain explicit confirmation or modification.
+
+---
+
+## Stage 0 — Working Language Selection (ALWAYS FIRST QUESTION)
+
+Before asking any substantive or technical questions:
+1. Ask the user **which working language** they want to use for this onboarding dialogue, all knowledge-base notes and synthesis summaries, and downstream deliverables (if the user already opened in a specific language, respond in that language immediately and confirm it as the project's working language).
+2. Confirm whether **source discovery** should search across multiple languages (e.g., gathering English and international sources while writing all notes and synthesis in Spanish, French, German, etc.) or stay restricted to the working language.
+3. Explain one practical guardrail clearly: to keep automated quote verification (`tools/verify_citations.py`) exact across multilingual sources, verbatim quoted spans inside `"..."` remain in the original source language, paired immediately with analysis/paraphrase in the chosen working language (`keep_verbatim_quotes_in_source_language: true`).
+4. Immediately conduct the entire remainder of Stages 1–4 in the user's chosen working language, persist `language` in `config/project.json`, and compile the persistent Working Language rule into `AGENTS.md`, `WORKFLOW_SPEC.md`, and `kb/DECISIONS.md` (`L-04`) so the operating agent and every delegated worker respect it throughout the entire lifecycle and across context rotations.
 
 ---
 
@@ -40,7 +50,7 @@ Nail down four substantive pillars through iterative conversation (1–4 turns d
    - Formulate the central research question(s) and operational sub-questions; clarify what "winning" vs. "failure" looks like.
    - Define the time horizon (calendar or milestone-driven) and an explicit scope boundary table (*Central* | *Enabling Context* | *Explicitly Out of Scope*).
 3. **Starting Premises vs. Hard Constraints (`kb/DECISIONS.md`):**
-   - Extract immutable **`LOCKED`** rules: framing taboos, confidentiality/privacy/Git rules, budget boundaries (`$0 API` vs. paid API cap), and the mandatory **`NO_PREMATURE_DRAFTING`** gate (plus what conditions/signals should prompt asking the Owner whether to unlock Drafting).
+   - Extract immutable **`LOCKED`** rules: framing taboos, confidentiality/privacy/Git rules, budget boundaries (existing CLI subscriptions vs. metered API cap), and the mandatory **`NO_PREMATURE_DRAFTING`** gate (plus what conditions/signals should prompt asking the Owner whether to unlock Drafting).
    - Capture the user's own intuitions explicitly as **`OWNER_HYPOTHESIS`** entries—clearly flagged as *testable propositions to challenge against evidence*, never treated as dogma.
 4. **Target Deliverable Architecture (Sets the Evidence Bar Upfront):**
    - Even though the Drafting phase unlocks only after research is gathered, confirm the target output family (e.g., concise decision memo, technical trade study, literature synthesis, or full-fat flagship report + interactive explorer + derived briefs) because this sets required evidence density, visual figure capture, and synthesis granularity.
@@ -89,7 +99,7 @@ Present concrete options with recommended defaults tailored to Stage 2—automat
    & $py tools/check_readiness.py --allow-unsigned
    ```
    Fix every reported error before presenting to the user.
-4. Present the compiled contour-conditions architecture (linking all generated spec files so the user can audit every detail) and ask for **explicit sign-off** to lock scoping and unlock Wave 1.
+4. Present the compiled project architecture in the user's chosen working language (linking all generated spec files so the user can audit every detail) and ask for **explicit sign-off** to lock scoping and unlock Wave 1.
 5. **Upon explicit user sign-off:**
    - Set `owner_signoff.approved = true` and `owner_signoff.approved_at` (ISO-8601 UTC) in `config/project.json`, set `status = "ready_for_wave_1"`, and write the compiled `AGENTS.md` (from `templates/AGENTS.tmpl.md`).
    - Run project initialization and final mechanical gate:

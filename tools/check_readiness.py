@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mechanical anti-slop pre-flight readiness gate before Wave 1 can unlock."""
+"""Pre-flight readiness gate before Wave 1 can unlock."""
 from __future__ import annotations
 
 import argparse
@@ -150,7 +150,7 @@ def _validate_against_schema(
 
 def _validate_project_fallback(cfg: dict[str, Any], errors: list[str]) -> None:
     req = (
-        "project_slug", "title", "status", "owner_signoff", "scale_profile",
+        "project_slug", "title", "status", "language", "owner_signoff", "scale_profile",
         "drafting_gate", "epistemic_bands", "hub_directories", "synthesis_docs",
         "backstops", "discovery_tracks", "anti_drift_reject_examples", "red_team",
     )
@@ -204,7 +204,11 @@ def check_readiness(root: Path, allow_unsigned: bool = False) -> dict[str, Any]:
         else:
             _validate_project_fallback(project_cfg, errors)
 
-        # Explicit anti-slop invariants.
+        # Explicit pre-flight invariants.
+        lang = project_cfg.get("language")
+        if not isinstance(lang, dict) or not _is_nonempty_str(lang.get("working_language"), 2):
+            errors.append("project.json.language.working_language must be a non-empty string (>= 2 chars)")
+
         dg = project_cfg.get("drafting_gate")
         if not isinstance(dg, dict) or dg.get("locked") is not True:
             errors.append("project.json.drafting_gate.locked must be true before Wave 1")
