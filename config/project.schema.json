@@ -189,6 +189,31 @@
         "max_runs_per_stage": { "type": "integer", "minimum": 1, "maximum": 10 }
       }
     },
+    "social_discovery": {
+      "type": "object",
+      "description": "Optional onboarding defaults for discovery-only social radar.",
+      "properties": {
+        "enabled": { "type": "boolean", "default": false },
+        "x_lookback_days": { "type": "integer", "minimum": 1, "default": 90 },
+        "x_slice_days": { "type": "integer", "minimum": 1, "default": 7 },
+        "frontier_subreddits": {
+          "type": "array", "uniqueItems": true, "default": [],
+          "items": { "type": "string", "pattern": "^r/[A-Za-z0-9_]+$" }
+        },
+        "practitioner_subreddits": {
+          "type": "array", "uniqueItems": true, "default": [],
+          "items": { "type": "string", "pattern": "^r/[A-Za-z0-9_]+$" }
+        },
+        "seed_handles": {
+          "type": "array", "uniqueItems": true, "default": [],
+          "items": { "type": "string", "pattern": "^@?[A-Za-z0-9_]{1,15}$" }
+        },
+        "engagement_floors": {
+          "type": "object", "default": {},
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
     "lifecycle": {
       "type": "object",
       "properties": {

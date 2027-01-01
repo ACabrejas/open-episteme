@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from datetime import date
+from email.utils import parsedate_to_datetime
 import json
 from pathlib import Path
 import re
@@ -64,7 +66,128 @@ def _count_band_tags(text: str) -> dict[str, int]:
     }
 
 
-def analyze_corpus_health(root: Path, recent_window: int | None = None) -> dict[str, Any]:
+CHANNELS = {
+    "x_twitter": ("x.com", "twitter.com", "fxtwitter.com", "vxtwitter.com", "fixupx.com", "t.co"),
+    "substack_blog": (
+        "substack.com", "medium.com", "wordpress.com", "blogspot.com", "lesswrong.com",
+        "alignmentforum.org", "interconnects.ai", "oneusefulthing.org", "understandingai.org",
+        "normaltech.ai", "newsletter.semianalysis.com", "dwarkesh.com", "chinatalk.media",
+        "pekingnology.com", "latent.space", "construction-physics.com", "astralcodexten.com",
+    ),
+    "academic_preprint": (
+        "arxiv.org", "biorxiv.org", "medrxiv.org", "openreview.net", "papers.ssrn.com",
+        "researchsquare.com", "aclanthology.org", "chemrxiv.org", "osf.io", "zenodo.org",
+        "doi.org", "nber.org", "repec.org", "econstor.eu", "nature.com", "science.org",
+        "springer.com", "mdpi.com", "sciencedirect.com", "pnas.org",
+    ),
+    "official_gov_eu": (
+        "gov", "gov.uk", "gov.cn", "gov.au", "gov.cz", "gov.pl", "gov.ie", "gouv.fr",
+        "europa.eu", "eib.org", "bund.de", "bundestag.de", "parliament.uk", "boe.es",
+        "overheid.nl", "canada.ca", "go.jp", "admin.ch",
+    ),
+    "code_model_repo": (
+        "github.com", "github.io", "githubusercontent.com", "gitlab.com", "codeberg.org",
+        "bitbucket.org", "huggingface.co", "hf.co", "modelscope.cn",
+    ),
+    "news_trade_other": (),
+}
+
+
+def read_manifest(root: Path) -> list[dict[str, Any]]:
+    path = root / "raw/sources.jsonl"
+    if not path.is_file():
+        return []
+    rows = []
+    with path.open(encoding="utf-8-sig", errors="replace") as handle:
+        for line in handle:
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(row, dict):
+                rows.append(row)
+    return rows
+
+
+def infer_channel(row: dict[str, Any]) -> str:
+    if str(row.get("kind", "")).lower() in {"x", "twitter", "tweet"}:
+        return "x_twitter"
+    urls = []
+    for field in ("resolved_url", "url"):
+        value = row.get(field)
+        if isinstance(value, str):
+            try:
+                parsed = urlparse(value)
+                if parsed.hostname:
+                    urls.append(parsed)
+            except ValueError:
+                continue
+    for url in urls:
+        host = url.hostname.lower()
+        for channel, domains in CHANNELS.items():
+            if any(host == domain or host.endswith("." + domain) for domain in domains):
+                return channel
+        if host.startswith("blog.") or "/blog/" in url.path.lower():
+            return "substack_blog"
+    return "news_trade_other"
+
+
+def publication_month(row: dict[str, Any]) -> str:
+    for key in ("pub_date", "publication_date", "published_at", "published"):
+        value = row.get(key)
+        if not isinstance(value, str):
+            continue
+        value = value.strip()
+        try:
+            if re.fullmatch(r"[0-9]{4}-[0-9]{2}", value):
+                return date.fromisoformat(value + "-01").isoformat()[:7]
+            if re.match(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:$|[T ])", value):
+                return date.fromisoformat(value[:10]).isoformat()[:7]
+            return parsedate_to_datetime(value).date().isoformat()[:7]
+        except (ValueError, TypeError, OverflowError):
+            continue
+    return "unknown"
+
+
+def channel_breakdown(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    channels = dict.fromkeys(CHANNELS, 0)
+    months: Counter[str] = Counter()
+    channel_months: dict[str, Counter] = {}
+    for row in rows:
+        channel, month = infer_channel(row), publication_month(row)
+        channels[channel] += 1
+        months[month] += 1
+        channel_months.setdefault(month, Counter())[channel] += 1
+    return {
+        "raw_manifest_records": len(rows),
+        "by_channel": channels,
+        "by_publication_month": dict(sorted(months.items())),
+        "by_month_and_channel": {month: {channel: channel_months[month][channel] for channel in CHANNELS}
+                                 for month in sorted(channel_months)},
+    }
+
+
+def render_channel_audit(report: dict[str, Any]) -> str:
+    channels = report["by_channel"]
+    lines = [
+        "## Corpus Channel Audit", "",
+        f"Archived manifest rows: {report['raw_manifest_records']}", "",
+        "| Channel | Sources | Share |", "| --- | ---: | ---: |",
+    ]
+    total = report["raw_manifest_records"]
+    lines.extend(f"| {channel} | {count} | {count / total if total else 0:.1%} |"
+                 for channel, count in channels.items())
+    lines.extend(["", "| Publication month | Total | " + " | ".join(channels) + " |",
+                  "| --- | ---: |" + " ---: |" * len(channels)])
+    for month, counts in report["by_month_and_channel"].items():
+        lines.append(f"| {month} | {report['by_publication_month'][month]} | "
+                     + " | ".join(str(counts[channel]) for channel in channels) + " |")
+    return "\n".join(lines)
+
+
+def analyze_corpus_health(
+    root: Path, recent_window: int | None = None, *, channel_audit: bool = False,
+) -> dict[str, Any]:
     cfg = _load_project_config(root)
     bands = cfg.get("epistemic_bands") or {}
     ch_floors = bands.get("channel_floors") or {}
@@ -140,18 +263,7 @@ def analyze_corpus_health(root: Path, recent_window: int | None = None) -> dict[
         )
 
     # 2. Host concentration in raw/sources.jsonl (recent window)
-    manifest_path = root / "raw/sources.jsonl"
-    raw_records: list[dict[str, Any]] = []
-    if manifest_path.exists():
-        for line in manifest_path.read_text(encoding="utf-8", errors="replace").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                raw_records.append(json.loads(line))
-            except Exception:
-                continue
-
+    raw_records = read_manifest(root)
     recent_slice = raw_records[-win_n:] if raw_records else []
     recent_hosts: Counter[str] = Counter()
     for rec in recent_slice:
@@ -275,7 +387,7 @@ def analyze_corpus_health(root: Path, recent_window: int | None = None) -> dict[
     else:
         status = "HEALTHY"
 
-    return {
+    report = {
         "status": status,
         "raw_manifest_records": len(raw_records),
         "kb_sources_total": total_sources,
@@ -291,6 +403,9 @@ def analyze_corpus_health(root: Path, recent_window: int | None = None) -> dict[
         "control_doc_dreams": doc_dreams,
         "alerts": alerts,
     }
+    if channel_audit:
+        report.update(channel_breakdown(raw_records))
+    return report
 
 
 def render_markdown(report: dict[str, Any]) -> str:
@@ -313,18 +428,22 @@ def render_markdown(report: dict[str, Any]) -> str:
             lines.append(f"- **[{a['severity']}] `{a['code']}`:** {a['message']}")
     else:
         lines.append("- **Alerts:** None — portfolio balance, host diversity, and control-doc freshness healthy.")
+    if "by_channel" in report:
+        lines.extend(["", render_channel_audit(report)])
     return "\n".join(lines)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="Emit JSON report.")
     parser.add_argument("--root", help="Override workspace root directory.")
     parser.add_argument("--recent-window", type=int, default=None, help="Recent manifest slice for host concentration.")
-    args = parser.parse_args()
+    parser.add_argument("--channel-audit", action="store_true", help="Break down archive sources by inferred channel and publication month.")
+    args = parser.parse_args(argv)
 
     target_root = Path(args.root).resolve() if args.root else ROOT
-    report = analyze_corpus_health(target_root, recent_window=args.recent_window)
+    report = analyze_corpus_health(target_root, recent_window=args.recent_window,
+                                   channel_audit=args.channel_audit)
     if args.json:
         print(json.dumps(report, indent=2))
     else:

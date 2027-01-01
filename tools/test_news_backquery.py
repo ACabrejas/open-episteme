@@ -470,5 +470,109 @@ class NewsBackqueryUnitTests(unittest.TestCase):
             self.assertIn("since:2026-09-01 until:2027-01-02", cmd[3])
 
 
+    def test_sliced_adapters_deduplicate_before_caps_and_cover_window(self):
+        start, stop = date(2026, 12, 1), date(2026, 12, 16)
+
+        titles = {"gnews": "Optical electronics capacity", "hn": "Programming language theory",
+                  "x": "Warehouse robotics trials", "openalex": "Tax policy and employment"}
+        def response(adapter, left):
+            row = {
+                "date": left, "title": f"{titles[adapter]} ({left})",
+                "url": f"https://{adapter}.example/{left}", "url_mode": "direct",
+                "source_key": f"{adapter}:q", "adapter": adapter, "found_by": [f"{adapter}:q"],
+            }
+            return [row, dict(row)], []
+
+        cfg = {"queries": [{"id": "q", "query": "q", "adapters": ["gnews", "hn", "openalex"]}],
+               "x_queries": [{"id": "q", "query": "q"}]}
+        with tempfile.TemporaryDirectory() as tmp, httpx.Client() as client:
+            with (
+                patch.object(nbq, "fetch_gnews_query", side_effect=lambda c, q, a, b, loc: response("gnews", a)) as gn,
+                patch.object(nbq, "fetch_hn_query", side_effect=lambda c, q, a, b: response("hn", a)) as hn,
+                patch.object(nbq, "fetch_x_query_sequential", side_effect=lambda c, q, a, b: response("x", a)) as x,
+                patch.object(nbq, "fetch_openalex_query", side_effect=lambda c, q, a, b: response("openalex", a)) as oa,
+            ):
+                items, meta = nbq.run_backquery(
+                    Path(tmp), cfg, from_d=start, to_d=stop, adapters=["gnews", "hn", "x", "openalex"],
+                    slice_days=7, max_per_source=2, client=client,
+                )
+        expected = [(start, date(2026, 12, 7)), (date(2026, 12, 8), date(2026, 12, 14)),
+                    (date(2026, 12, 15), stop)]
+        for adapter in (gn, hn, x):
+            self.assertEqual(sorted(call.args[2:4] for call in adapter.call_args_list), expected)
+        self.assertEqual([call.args[2:4] for call in oa.call_args_list], [(start, stop)])
+        self.assertEqual(meta["stats"]["raw_total"], 20)
+        self.assertEqual(meta["stats"]["deduped_total"], 10)
+        self.assertEqual(meta["stats"]["emitted_total"], 7)
+        self.assertEqual(len(meta["stats"]["date_buckets"]), 3)
+        self.assertEqual(len({x["url"] for x in items}), 7)
+
+    def test_x_slice_override_and_native_flags(self):
+        cfg = {"x_queries": [{"id": "q", "query": "topic", "slice_days": 2, "type": "top",
+                              "min_likes": 0, "min_retweets": 4, "has_links": True,
+                              "exclude": ["retweets", "replies"], "from_users": ["@first", "second"],
+                              "max_results": 30}]}
+        expected = [
+            "search", "topic (from:first OR from:second)", "--since", "2026-10-01", "--until", "2026-10-03",
+            "--type", "top", "--min-likes", "0", "--min-retweets", "4", "--has", "links",
+            "--exclude", "retweets", "--exclude", "replies", "--max", "30", "--json",
+        ]
+        with tempfile.TemporaryDirectory() as tmp, httpx.Client() as client:
+            root = Path(tmp)
+            (root / "tools").mkdir()
+            (root / "tools/search_x.py").touch()
+            with patch.object(nbq, "_has_x_credentials", return_value=True), patch.object(subprocess, "run") as call:
+                call.return_value = MagicMock(returncode=0, stdout="[]")
+                nbq.run_backquery(root, cfg, from_d=date(2026, 10, 1), to_d=date(2026, 10, 3),
+                                  adapters=["x"], client=client)
+            self.assertEqual(call.call_count, 2)
+            self.assertEqual(call.call_args_list[0].args[0][2:], expected)
+            self.assertEqual(call.call_args_list[1].args[0][4:8], ["--since", "2026-10-03", "--until", "2026-10-04"])
+
+    def test_isolate_cadence_reserves_slow_feed_even_with_many_daily_categories(self):
+        rows = [
+            {"date": date(2026, 12, 5), "title": f"Daily {i}", "url": f"https://daily.test/{i}",
+             "url_mode": "direct", "adapter": "rss", "category": str(i),
+             "source_key": f"rss:daily-{i}", "cadence": "daily"}
+            for i in range(10)
+        ]
+        rows.extend([
+            {"date": date(2026, 12, 2), "title": "Weekly", "url": "https://weekly.test/w",
+             "url_mode": "direct", "adapter": "rss", "category": "0", "source_key": "rss:w", "cadence": "weekly"},
+            {"date": date(2026, 12, 1), "title": "Irregular", "url": "https://sporadic.test/i",
+             "url_mode": "direct", "adapter": "rss", "category": "0", "source_key": "rss:i"},
+        ])
+        for limit, expected in [(1, {"Weekly"}), (3, {"Weekly", "Irregular"})]:
+            hits, _ = nbq.filter_dedup_rank([dict(row) for row in rows], date(2026, 12, 1), date(2026, 12, 5), {},
+                                            max_items=limit, isolate_cadence=True)
+            self.assertTrue(expected <= {item["title"] for item in hits})
+
+    def test_crowding_uses_emitted_dates_and_strict_thresholds(self):
+        start, end = date(2026, 11, 20), date(2026, 12, 9)
+        early, late = {"date": start}, {"date": date(2026, 12, 6)}
+        stats = nbq.temporal_stats([early] * 4 + [late] * 6 + [{"date": None}], start, end)
+        self.assertEqual(stats["date_buckets"], {"2026-11": 4, "2026-12": 6})
+        self.assertEqual(stats["tail_20pct_share"], 0.6)
+        self.assertTrue(stats["crowding_warning"])
+        self.assertFalse(nbq.temporal_stats([early] * 5 + [late] * 5, start, end)["crowding_warning"])
+        self.assertFalse(nbq.temporal_stats([late] * 9, start, end)["crowding_warning"])
+        self.assertFalse(nbq.temporal_stats([late] * 10, date(2026, 12, 1), end)["crowding_warning"])
+        meta = {"from": str(start), "to": str(end), "generated_at": "", "trigger": "manual",
+                "adapters": [], "config": None, "max_per_source": 5, "max_items": 10,
+                "stats": {"raw_total": 10, "deduped_total": 10, "already_archived_total": 0,
+                          "emitted_total": 10, **stats}}
+        md = nbq.render_markdown_digest([], meta)
+        self.assertIn("[CROWDING WARNING]", md)
+        self.assertIn("--slice-days 14", md)
+
+    def test_cli_rejects_nonpositive_slice_days(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        for invalid in ("0", "-2", "1.5"):
+            with self.subTest(invalid=invalid), redirect_stderr(StringIO()), self.assertRaises(SystemExit) as exc:
+                nbq.main(["--slice-days", invalid])
+            self.assertEqual(exc.exception.code, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -10,7 +10,8 @@ Algolia API, OpenAlex Works API, and optional sequential X search via
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict
+from collections import defaultdict, deque
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 from difflib import SequenceMatcher
@@ -474,6 +475,7 @@ def fetch_rss_feed(client: httpx.Client, feed: dict[str, Any]) -> tuple[list[dic
                 "search_hint": None,
                 "snippet": e.get("snippet", ""),
                 "adapter": "rss",
+                **({"cadence": feed["cadence"]} if "cadence" in feed else {}),
                 "source_key": f"rss:{fid}",
                 "found_by": [f"rss:{fid}"],
                 "category": feed.get("category", "general"),
@@ -754,6 +756,56 @@ def parse_x_json_payload(
     return items
 
 
+def positive_int(value: str | int) -> int:
+    result = int(value)
+    if result < 1:
+        raise ValueError("expected a positive integer")
+    return result
+
+
+def date_slices(start: date, end: date, days: int | None = None) -> Iterator[tuple[date, date]]:
+    """Yield adjacent inclusive date windows."""
+    step = positive_int(days) if days is not None else (end - start).days + 1
+    while start <= end:
+        stop = start + timedelta(days=min(step - 1, (end - start).days))
+        yield start, stop
+        if stop == end:
+            break
+        start = stop + timedelta(days=1)
+
+
+def x_search_args(options: dict[str, Any], start: date, end: date, *, legacy_dates: bool = False) -> list[str]:
+    """Build native twitter-cli options, with an inclusive Python end date."""
+    query = options.get("query", "").strip()
+    users = options.get("from_users") or []
+    if isinstance(users, str):
+        users = [users]
+    users = list(dict.fromkeys(user.strip().lstrip("@") for user in users if user.strip().lstrip("@")))
+    if any(not re.fullmatch(r"[a-zA-Z0-9_]{1,15}", user) for user in users):
+        raise ValueError("invalid X handle")
+    if len(users) > 1:
+        group = "(" + " OR ".join(f"from:{user}" for user in users) + ")"
+        query = f"{query} {group}".strip()
+    until = (end + timedelta(days=1)).isoformat()
+    if legacy_dates:
+        query = f"{query} since:{start.isoformat()} until:{until}"
+    positional = ["--", query] if query.startswith("-") else []
+    args = ["search", query] if query and not positional else ["search"]
+    if len(users) == 1:
+        args.extend(["--from", users[0]])
+    if not legacy_dates:
+        args.extend(["--since", start.isoformat(), "--until", until])
+    for key in ("type", "min_likes", "min_retweets"):
+        if options.get(key) is not None:
+            args.extend(["--" + key.replace("_", "-"), str(options[key])])
+    if options.get("has_links"):
+        args.extend(["--has", "links"])
+    for value in options.get("exclude") or []:
+        args.extend(["--exclude", value])
+    args.extend(["--max", str(positive_int(options.get("max_results", 10))), "--json"])
+    return args + positional
+
+
 def fetch_x_query_sequential(
     root: Path,
     xq: dict[str, Any],
@@ -766,12 +818,11 @@ def fetch_x_query_sequential(
         return [], [f"x:{qid}: tools/search_x.py not found"]
     if not _has_x_credentials(root):
         return [], [f"x:{qid}: skipped (TWITTER_AUTH_TOKEN/TWITTER_CT0 not configured in .env)"]
-    until_s = (to_d + timedelta(days=1)).isoformat()
-    q_expr = f"{xq['query']} since:{from_d.isoformat()} until:{until_s}"
-    max_res = str(int(xq.get("max_results", 10)))
+    native_keys = {"type", "min_likes", "min_retweets", "has_links", "exclude", "from_users", "slice_days"}
     try:
+        args = x_search_args(xq, from_d, to_d, legacy_dates=not native_keys.intersection(xq))
         proc = subprocess.run(
-            [sys.executable, str(script), "search", q_expr, "--max", max_res, "--json"],
+            [sys.executable, str(script), *args],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -806,6 +857,8 @@ def load_archived_urls(root: Path) -> dict[str, str]:
             row = json.loads(line)
         except json.JSONDecodeError:
             continue
+        if not isinstance(row, dict):
+            continue
         sid = row.get("id")
         if not sid:
             continue
@@ -813,8 +866,11 @@ def load_archived_urls(root: Path) -> dict[str, str]:
             val = row.get(field)
             if not isinstance(val, str) or not val.strip():
                 continue
-            mapping[_archive_url_key(val)] = sid
-            canon = canonicalize_url(val)
+            try:
+                mapping[_archive_url_key(val)] = sid
+                canon = canonicalize_url(val)
+            except ValueError:
+                continue
             if canon:
                 mapping[canon] = sid
     return mapping
@@ -861,6 +917,52 @@ def _item_rank_score(item: dict[str, Any]) -> tuple[float, str, str]:
     return (score, dt_str, item.get("title", "").lower())
 
 
+def temporal_stats(items: list[dict[str, Any]], start: date, end: date, slice_days: int | None = None) -> dict[str, Any]:
+    windows = list(date_slices(start, end, slice_days)) if slice_days else []
+    buckets = {f"{left}:{right}": 0 for left, right in windows}
+    dated = tail = 0
+    span = (end - start).days + 1
+    for item in items:
+        day = item.get("date")
+        if day is None:
+            continue
+        dated += 1
+        if start <= day <= end and 5 * (end - day).days < span:
+            tail += 1
+        if windows and start <= day <= end:
+            left, right = windows[(day - start).days // slice_days]
+            key = f"{left}:{right}"
+        else:
+            key = day.strftime("%Y-%m")
+        buckets[key] = buckets.get(key, 0) + 1
+    share = tail / dated if dated else 0.0
+    return {
+        "date_buckets": dict(sorted(buckets.items())),
+        "tail_20pct_share": share,
+        "crowding_warning": len(items) >= 10 and span >= 14 and share > 0.50,
+    }
+
+
+def _round_robin(groups, limit: int = 0):
+    """Consume ordered groups fairly and redistribute unused slots."""
+    pending = deque(iter(group) for group in groups)
+    emitted = []
+    while pending and (limit <= 0 or len(emitted) < limit):
+        group = pending.popleft()
+        item = next(group, None)
+        if item is not None:
+            emitted.append(item)
+            pending.append(group)
+    return emitted
+
+
+def _slice_rank(items, start: date, days: int):
+    buckets = defaultdict(list)
+    for item in items:
+        buckets[(item["date"] - start).days // days].append(item)
+    return _round_robin(buckets.values())
+
+
 def filter_dedup_rank(
     raw_items: list[dict[str, Any]],
     from_d: date,
@@ -870,7 +972,10 @@ def filter_dedup_rank(
     max_per_source: int = 10,
     max_items: int = 120,
     hide_archived: bool = False,
-) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    slice_days: int | None = None,
+    isolate_cadence: bool = False,
+    source_slice_days: dict[str, int] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     stats = {
         "raw_total": len(raw_items),
         "dropped_no_date": 0,
@@ -972,6 +1077,18 @@ def filter_dedup_rank(
     candidates = [x for x in deduped if not (hide_archived and x["already_archived"])]
     candidates.sort(key=_item_rank_score, reverse=True)
 
+    # Give each fetched time slice a turn before the per-source cap.
+    if slice_days or source_slice_days:
+        source_lists = defaultdict(list)
+        for item in candidates:
+            source_lists[item["source_key"]].append(item)
+        candidates = []
+        for key, group in source_lists.items():
+            days = (source_slice_days or {}).get(key)
+            if days is None and group[0]["adapter"] in {"gnews", "hn", "x"}:
+                days = slice_days
+            candidates.extend(_slice_rank(group, from_d, days) if days else group)
+
     # Per-source diversity cap before balanced global cap
     per_source_counts: dict[str, int] = defaultdict(int)
     diversified: list[dict[str, Any]] = []
@@ -983,30 +1100,36 @@ def filter_dedup_rank(
         per_source_counts[skey] += 1
         diversified.append(item)
 
-    # Round-robin across (category, adapter) buckets so no single daily adapter starves others
+    diversified.sort(key=_item_rank_score, reverse=True)
     if max_items > 0 and len(diversified) > max_items:
-        buckets: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
-        for it in diversified:
-            buckets[(it.get("category") or "general", it.get("adapter") or "rss")].append(it)
-        bucket_keys = sorted(buckets.keys(), key=lambda k: _item_rank_score(buckets[k][0]), reverse=True)
-        emitted: list[dict[str, Any]] = []
-        round_idx = 0
-        while len(emitted) < max_items:
-            progressed = False
-            for bk in bucket_keys:
-                blist = buckets[bk]
-                if round_idx < len(blist):
-                    emitted.append(blist[round_idx])
-                    progressed = True
-                    if len(emitted) >= max_items:
-                        break
-            if not progressed:
-                break
-            round_idx += 1
+        # The outer cadence lanes prevent many daily categories from outvoting slower feeds.
+        lanes = defaultdict(lambda: defaultdict(list))
+        for item in diversified:
+            lane = "all"
+            if isolate_cadence:
+                if item["adapter"] == "rss":
+                    lane = "daily_rss" if item.get("cadence") == "daily" else "slower_rss"
+                else:
+                    lane = "other"
+            bucket = (item.get("category") or "general", item.get("adapter") or "rss")
+            lanes[lane][bucket].append(item)
+        lane_items = []
+        # Give the slower RSS lane the first slot when the global cap is tiny.
+        for lane in sorted(lanes, key=lambda lane: lane != "slower_rss"):
+            groups = []
+            for group in lanes[lane].values():
+                adapter = group[0]["adapter"]
+                days = slice_days if adapter in {"hn", "gnews", "x"} else None
+                if adapter == "x" and days is None and source_slice_days:
+                    days = min(source_slice_days.values())
+                groups.append(_slice_rank(group, from_d, days) if days else group)
+            lane_items.append(_round_robin(groups, max_items))
+        emitted = _round_robin(lane_items, max_items)
         emitted.sort(key=_item_rank_score, reverse=True)
     else:
         emitted = diversified
     stats["emitted_total"] = len(emitted)
+    stats.update(temporal_stats(emitted, from_d, to_d, slice_days))
     return emitted, stats
 
 
@@ -1036,6 +1159,11 @@ def render_markdown_digest(
         ),
         "- **Triage rule:** Discovery-only digest. Apply Negative Anti-Drift Filter + Value-Add Primary Rule before passing winners to `tools/ingest_source.py`. **Never** fetch `news.google.com` redirects for `radar_only` items—resolve the direct publisher URL via web search.",
     ]
+    if "date_buckets" in stats:
+        buckets = ", ".join(f"{key}={value}" for key, value in stats["date_buckets"].items()) or "none"
+        lines.append(f"- **Date buckets:** {buckets}. **Final 20% share:** {stats['tail_20pct_share']:.1%}.")
+    if stats.get("crowding_warning"):
+        lines.append("- **[CROWDING WARNING]** More than half of dated results are in the final 20% of the window. Try `--slice-days 7` or `--slice-days 14`.")
     if meta.get("errors"):
         lines.append(f"- **Adapter warnings ({len(meta['errors'])}):**")
         for err in meta["errors"][:20]:
@@ -1112,6 +1240,8 @@ def run_backquery(
     hide_archived: bool = False,
     trigger: str = "manual",
     config_label: str | None = None,
+    slice_days: int | None = None,
+    isolate_cadence: bool = False,
     client: httpx.Client | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     raw_items: list[dict[str, Any]] = []
@@ -1145,7 +1275,8 @@ def run_backquery(
 
     own_client = client is None
     http_client = client or httpx.Client(timeout=HTTP_TIMEOUT, follow_redirects=True)
-    gnews_queries: list[dict[str, Any]] = []
+    windows = list(date_slices(from_d, to_d, slice_days))
+    gnews_queries = []
     try:
         tasks = []
         with ThreadPoolExecutor(max_workers=6) as pool:
@@ -1155,9 +1286,10 @@ def run_backquery(
             for qobj in queries:
                 q_adapters = qobj.get("adapters") or ["gnews"]
                 if "gnews" in adapters and "gnews" in q_adapters:
-                    gnews_queries.append(qobj)
+                    gnews_queries.extend((qobj, start, end) for start, end in windows)
                 if "hn" in adapters and "hn" in q_adapters:
-                    tasks.append(pool.submit(fetch_hn_query, http_client, qobj, from_d, to_d))
+                    for start, end in windows:
+                        tasks.append(pool.submit(fetch_hn_query, http_client, qobj, start, end))
                 if "openalex" in adapters and "openalex" in q_adapters:
                     tasks.append(pool.submit(fetch_openalex_query, http_client, qobj, from_d, to_d))
             for fut in as_completed(tasks):
@@ -1168,10 +1300,10 @@ def run_backquery(
                 except Exception as exc:
                     errors.append(f"worker: {exc}")
         # Polite paced gnews lane to avoid burst HTTP 429 from news.google.com
-        for idx, qobj in enumerate(gnews_queries):
+        for idx, (qobj, start, end) in enumerate(gnews_queries):
             if idx > 0 and own_client:
                 time.sleep(1.1)
-            its, errs = fetch_gnews_query(http_client, qobj, from_d, to_d, default_locales)
+            its, errs = fetch_gnews_query(http_client, qobj, start, end, default_locales)
             raw_items.extend(its)
             errors.extend(errs)
     finally:
@@ -1179,11 +1311,18 @@ def run_backquery(
             http_client.close()
 
     # Sequential single-lane X execution honoring tools/search_x.py FileLock
+    x_slice_days = {}
     if "x" in adapters and x_queries:
         for xq in x_queries:
-            its, errs = fetch_x_query_sequential(root, xq, from_d, to_d)
-            raw_items.extend(its)
-            errors.extend(errs)
+            days = slice_days if slice_days is not None else xq.get("slice_days")
+            if days is not None:
+                days = positive_int(days)
+                x_slice_days[f"x:{xq.get('id') or 'x-query'}"] = days
+                xq = {**xq, "slice_days": days}
+            for start, end in date_slices(from_d, to_d, days):
+                its, errs = fetch_x_query_sequential(root, xq, start, end)
+                raw_items.extend(its)
+                errors.extend(errs)
 
     archived_map = load_archived_urls(root)
     emitted, stats = filter_dedup_rank(
@@ -1194,6 +1333,9 @@ def run_backquery(
         max_per_source=max_per_source,
         max_items=max_items,
         hide_archived=hide_archived,
+        slice_days=slice_days,
+        isolate_cadence=isolate_cadence,
+        source_slice_days=x_slice_days,
     )
     meta = {
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1222,6 +1364,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--query", action="append", help="Ad-hoc query string (repeatable).")
     parser.add_argument("--max-per-source", type=int, default=6, help="Per-source diversity cap before global cap (default 6).")
     parser.add_argument("--max-items", type=int, default=120, help="Global emitted digest cap (default 120).")
+    parser.add_argument("--slice-days", type=positive_int, help="Query Google News, HN, and X in N-day slices.")
+    parser.add_argument("--isolate-cadence", action="store_true", help="Budget daily RSS separately from slower RSS.")
     parser.add_argument("--hide-archived", action="store_true", help="Omit items already present in raw/sources.jsonl.")
     parser.add_argument("--validate-feeds", action="store_true", help="Dry-run live validation on all RSS/Atom feeds in config.")
     parser.add_argument("--update-status", action="store_true", help="With --validate-feeds, update last_validated/status in config file.")
@@ -1345,6 +1489,8 @@ def main(argv: list[str] | None = None) -> int:
         hide_archived=args.hide_archived,
         trigger=args.trigger,
         config_label=config_label,
+        slice_days=args.slice_days,
+        isolate_cadence=args.isolate_cadence,
     )
 
     out_md = Path(args.out) if args.out else (root / f".local/backquery-{to_d.isoformat()}.md")

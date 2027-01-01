@@ -49,7 +49,7 @@ def main(argv: list[str]) -> int:
         sys.exit(f"twitter-cli binary not found at {TWITTER_BIN}. Run: uv tool install twitter-cli")
     if not argv or argv[0] in ("-h", "--help"):
         print(
-            "Usage: python tools/search_x.py [-c|--compact] <command> [args...]\n"
+            "Usage: python tools/search_x.py [-c|--compact|--no-compact] <command> [args...]\n"
             f"Allowed read-only commands: {', '.join(sorted(ALLOWED_COMMANDS))}\n"
             "Examples:\n"
             '  python tools/search_x.py search "Epoch Capabilities Index" --max 10 --json\n'
@@ -60,10 +60,14 @@ def main(argv: list[str]) -> int:
         return 0
 
     global_opts: list[str] = []
+    compact_default = True
     idx = 0
     while idx < len(argv) and argv[idx].startswith("-"):
         if argv[idx] in ("-c", "--compact", "-v", "--verbose"):
             global_opts.append(argv[idx])
+            idx += 1
+        elif argv[idx] == "--no-compact":
+            compact_default = False
             idx += 1
         elif argv[idx] == "--time" and idx + 1 < len(argv):
             global_opts.extend(argv[idx : idx + 2])
@@ -91,7 +95,7 @@ def main(argv: list[str]) -> int:
         env["TWITTER_CT0"] = ct0
     env["PYTHONUTF8"] = "1"
 
-    if not global_opts and not is_help:
+    if compact_default and not global_opts and not is_help and subcmd != "article":
         global_opts = ["--compact"]
 
     STATE_DIR.mkdir(parents=True, exist_ok=True)
