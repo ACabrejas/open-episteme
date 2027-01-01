@@ -18,6 +18,7 @@ from unittest.mock import patch
 import batch_manifest as batches
 import check_quotas
 import check_readiness
+import corpus_health
 import init_project
 import verify_citations
 
@@ -358,6 +359,105 @@ class CheckQuotasTests(unittest.TestCase):
         self.assertIn("clis", data)
         self.assertIn("integrations", data)
         self.assertIn("summary", data)
+
+
+    def test_quota_history_burn_rate_and_unconfirmed_reset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            hist_path = Path(tmp) / "quota_history.jsonl"
+            reset_old = "2027-01-06T01:48:00Z"
+            reset_new = "2027-01-08T02:11:00Z"
+
+            # Record two waves inside the same weekly window (1.5pp burn)
+            c1 = {"codex": {"available": True, "quota": {"ok": True, "buckets": {"primary": {"remaining_pct": 20.0, "reset_utc": reset_old, "hours_to_reset": 120.0, "daily_headroom_pp": 4.0}}}}}
+            c2 = {"codex": {"available": True, "quota": {"ok": True, "buckets": {"primary": {"remaining_pct": 18.5, "reset_utc": reset_old, "hours_to_reset": 119.0, "daily_headroom_pp": 3.7}}}}}
+            check_quotas.record_quota_snapshot(hist_path, "2027-01-01T00:00:00Z", c1, wave_id="wake-1")
+            check_quotas.record_quota_snapshot(hist_path, "2027-01-01T01:00:00Z", c2, wave_id="wake-2")
+
+            hist = check_quotas.load_quota_history(hist_path)
+            stats_locked = check_quotas.analyze_quota_history(c2, hist)
+            self.assertEqual(stats_locked["codex:primary"]["reset_state"], "LOCKED")
+            self.assertEqual(stats_locked["codex:primary"]["observed_avg_burn_pp"], 1.5)
+            self.assertEqual(stats_locked["codex:primary"]["estimated_waves_remaining"], 12.3)
+
+            # Now simulate sudden 100% jump with rolling 168.0h reset
+            c_reset = {"codex": {"available": True, "quota": {"ok": True, "buckets": {"primary": {"remaining_pct": 100.0, "reset_utc": reset_new, "hours_to_reset": 168.0, "daily_headroom_pp": 14.29}}}}}
+            stats_reset = check_quotas.analyze_quota_history(c_reset, hist)
+            self.assertEqual(stats_reset["codex:primary"]["reset_state"], "RESET_UNCONFIRMED_UNTIL_NEXT_CALL")
+            summary = check_quotas.summarize(c_reset, history_stats=stats_reset)
+            self.assertTrue(any("RESET_UNCONFIRMED_UNTIL_NEXT_CALL" in w for w in summary["warnings"]))
+
+
+class CorpusHealthTests(unittest.TestCase):
+    def test_detects_band_starvation_host_drift_bloat_staleness_and_schema_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "config").mkdir()
+            (root / "kb/sources").mkdir(parents=True)
+            (root / "kb/mechanisms").mkdir(parents=True)
+            (root / "kb/open_questions").mkdir(parents=True)
+            (root / "notes").mkdir()
+            (root / "raw").mkdir()
+
+            cfg = _sample_project_config(hub_dirs=["kb/mechanisms", "kb/entities"])
+            cfg["epistemic_bands"]["band2_fast_signals"] = True
+            cfg["epistemic_bands"]["band3_conditioned_forecasts"] = True
+            cfg["epistemic_bands"]["channel_floors"] = {
+                "min_t3_fast_signal_pct": 10.0,
+                "max_single_host_recent_pct": 40.0,
+            }
+            cfg["lifecycle"] = {
+                "max_hub_kb": 1.0,
+                "max_landscape_map_kb": 1.0,
+                "max_control_doc_dream_lag": 3,
+            }
+            (root / "config/project.json").write_text(json.dumps(cfg), encoding="utf-8")
+
+            # 25 sources: 23 T1, 1 legacy 'tier:', 1 T3 (4% < 10% floor)
+            for i in range(1, 24):
+                (root / f"kb/sources/SRC-{i:04d}-a.md").write_text(
+                    "---\nmaturity_tier: T1_OFFICIAL_EMPIRICAL\n---\n", encoding="utf-8"
+                )
+            (root / "kb/sources/SRC-0024-legacy.md").write_text(
+                "---\ntier: T1_OFFICIAL_EMPIRICAL\n---\n", encoding="utf-8"
+            )
+            (root / "kb/sources/SRC-0025-fast.md").write_text(
+                "---\nmaturity_tier: T3_FAST_SIGNAL\n---\n", encoding="utf-8"
+            )
+
+            # 25 raw manifest rows: 20 from arxiv.org (80% > 40%)
+            rows = []
+            for i in range(1, 21):
+                rows.append(json.dumps({"id": f"SRC-{i:04d}", "url": f"https://arxiv.org/pdf/2601.{i:05d}"}))
+            for i in range(21, 26):
+                rows.append(json.dumps({"id": f"SRC-{i:04d}", "url": f"https://example{i}.org/doc.pdf"}))
+            (root / "raw/sources.jsonl").write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+            # Oversized hub (>1 KB) with 110 OBSERVED and 0 FORECAST
+            obs_block = " ".join(["[OBSERVED: SRC-0001, p. 1]"] * 110) + "\n"
+            (root / "kb/mechanisms/big-hub.md").write_text(obs_block, encoding="utf-8")
+            (root / "notes/LANDSCAPE_MAP.md").write_text(
+                "Dream-10\n" + ("x" * 1500), encoding="utf-8"
+            )
+            (root / "notes/CURRENT_SYNTHESIS.md").write_text("Dream 10 current state\n", encoding="utf-8")
+            (root / "kb/hypotheses.md").write_text("Dream 3 old hypotheses\n", encoding="utf-8")
+            (root / "kb/open_questions/_backlog.md").write_text("Dream 2 old backlog\n", encoding="utf-8")
+            (root / "kb/escalations.md").write_text("Dream 10 fresh escalations\n", encoding="utf-8")
+
+            rep = corpus_health.analyze_corpus_health(root)
+            self.assertEqual(rep["status"], "ACTION_REQUIRED_REBALANCE")
+            codes = {a["code"] for a in rep["alerts"]}
+            self.assertEqual(
+                codes,
+                {
+                    "SCHEMA_TIER_DRIFT",
+                    "BAND2_FAST_SIGNAL_STARVATION",
+                    "HOST_CONCENTRATION_DRIFT",
+                    "HUB_SIZE_BLOAT",
+                    "LANDSCAPE_MAP_BLOAT",
+                    "BAND3_FORECAST_STARVATION",
+                    "CONTROL_DOC_STALE",
+                },
+            )
 
 
 class CheckReadinessTests(unittest.TestCase):

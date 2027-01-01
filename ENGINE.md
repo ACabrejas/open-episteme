@@ -7,52 +7,62 @@ Immutable architectural reference for Open Episteme's topic- and model-agnostic 
 ## 1. Core Design Principles
 
 1. **Verifiable Provenance Without a Compiler:** Non-numerical sciences lack unit tests. Every factual claim must carry a deterministic `[SRC-xxxx, p. N]` locator checked at `0` LLM tokens by `tools/verify_citations.py` against an immutable, content-addressed archive (`raw/sources.jsonl`, `raw/md/`).
-2. **Volume Is Not Progress (Mechanical Backstops):** Unbounded discovery creates retrieval rot. `tools/batch_manifest.py` enforces project-configured WIP, hub-count, and open-question ceilings; crossing any ceiling triggers `[BACKSTOP: DISCOVERY LOCKED]` and forces consolidation (`Triage` + `Dream`) before external discovery resumes.
-3. **One-Hop Upstream Primary Rule & Echo Collapse:** Never archive secondary press/blog recaps when the linked primary document, dataset, filing, or repository is publicly reachable. Tag unavoidable secondary citations with `cites_same_primary_as` so one primary origin is counted strictly once.
-4. **Verifiable Three-Band Epistemic Discipline (Configurable per Project):**
+2. **Volume Is Not Progress (Mechanical Backstops + Portfolio Health Telemetry):** Unbounded discovery creates retrieval rot and silent channel/band drift. `tools/batch_manifest.py` enforces WIP, hub-count, and open-question ceilings (`[BACKSTOP: DISCOVERY LOCKED]` forces consolidation), while `tools/corpus_health.py` runs at `0` LLM tokens to catch silent epistemic starvation (e.g., fast-signal or forecast shares collapsing), single-host path-of-least-resistance drift, control-doc staleness, oversized hubs, and metadata schema drift.
+3. **One-Hop Upstream Primary Rule, Existing-KB Screening & Echo Collapse:** Screen existing `kb/` hubs before ingesting so new waves build atop archived primaries instead of re-harvesting solved ground. Never archive secondary press/blog recaps when the linked primary document, dataset, filing, or repository is publicly reachable. Tag unavoidable secondary/format overlaps with reciprocal `cites_same_primary_as` so one primary origin is counted strictly once.
+4. **Verifiable Three-Band Epistemic Discipline + Optional Backstage Speculative Quarantine:**
    - **Band 1 — Hard Baseline (`[OBSERVED: SRC-xxxx, p. N]`, `T1`/`T2`):** Official statistics, legal/primary texts, audited filings, peer-reviewed/reproducible measurements, experimental telemetry.
-   - **Band 2 — Fast / Frontier Signal (`[INFERENCE: SIGNAL] ... [SRC-xxxx, p. N]`, `T3` / early `T2`, optional):** Practitioner post-mortems, lab technical blogs, Substacks, technical threads, and early breakthroughs gaining credible traction—accepted immediately without waiting for second institutional confirmation while keeping evidentiary maturity transparent.
+   - **Band 2 — Fast / Frontier Signal (`[INFERENCE: SIGNAL] ... [SRC-xxxx, p. N]`, `T3` / early `T2`, optional):** Practitioner post-mortems, lab technical blogs, Substacks, queryable news feeds, technical threads, and early breakthroughs gaining credible traction—accepted immediately without waiting for second institutional confirmation while keeping evidentiary maturity transparent. Isolate non-academic fast-signal channels into dedicated tracks or channel floors so workers do not default exclusively to clean academic PDFs.
    - **Band 3 — Conditioned Scenarios & Forecasts (`[INFERENCE: FORECAST] ... [SRC-xxxx, p. N]`, optional):** Forward-looking trajectories explicitly stress-tested against Band 1 baselines.
-5. **Single Chief Coordinator + Periodic Stateless Red-Teaming:** One Chief owns loop continuity, hub organization, and synthesis (`kb/hypotheses.md`, `notes/LANDSCAPE_MAP.md`, `notes/CURRENT_SYNTHESIS.md`), delegating heavy parallel work to Depth-1 leaf workers writing directly to disk. Every $N$-th Dream (when enabled), a fresh stateless red-teamer critiques the latest synthesis through `notes/GATEKEEPER_PERSONA.md`, adjudicated **once** by the Chief under the **Anti-Neuroticism Adjudication Filter**.
-6. **Hard Phase Separation (`NO_PREMATURE_DRAFTING`):** Calendar dates or empty queues never trigger drafting. Agents are forbidden from declaring research complete or writing into `deliverables/` until the Owner explicitly unlocks Drafting.
+   - **Optional Backstage Speculative Stress-Test (`notes/backstage-*.md`):** On unprecedented future-facing domains, conceptual/speculative or hard-SF thought experiments may be run strictly backstage (*Explicitly Fictional Premise -> Broken Assumption -> Observable Test*) to surface non-linear failure modes; **only independently empirically/legally anchored conditional mechanisms** cross into scenario matrices (zero speculative plots, quotes, or backlinks in institutional evidence or deliverables).
+5. **Single Chief Coordinator + Mandatory Mechanical `W6` Hygiene + Periodic & Pre-Pivot Stateless Red-Teaming:** One Chief owns loop continuity, hub organization, and synthesis (`kb/hypotheses.md`, `notes/LANDSCAPE_MAP.md`, `notes/CURRENT_SYNTHESIS.md`), delegating heavy parallel work to Depth-1 leaf workers writing directly to disk. Every Wake closes with a cheap `mechanical_workhorse` `W6` hygiene audit (citations, YAML, cross-wake echoes, raw-text spot-checks). Every $N$-th Dream—**and prospectively before any major lifecycle pivot or bounded refinement campaign**—a fresh stateless red-teamer critiques synthesis or campaign plans through `notes/GATEKEEPER_PERSONA.md`, adjudicated **once** by the Chief under the **Anti-Neuroticism Adjudication Filter**.
+6. **Open-Within-Category Discovery & Hard Phase Separation (`NO_PREMATURE_DRAFTING`):** Define discovery tracks by **causal mechanism, falsifiable question, or transfer test**—never fixed author reading lists or irrelevant geographic filters. Calendar dates or empty queues never trigger drafting; agents are forbidden from declaring research complete or writing into `deliverables/` until the Owner explicitly unlocks Drafting.
 
 ---
 
-## 2. Cyclic State Machine (`Wake -> Dream -> Tournament`)
+## 2. Four-Stage Lifecycle & Cyclic State Machine (`Wake -> Dream -> Saturation -> Bounded Refinement`)
 
 ```text
-[SCOPING MODE] --(tools/check_readiness.py PASS + Owner Sign-Off)--> [WAKE SPRINT]
+[SCOPING MODE] --(tools/check_readiness.py PASS + Owner Sign-Off)--> [STAGE 1: BROAD DISCOVERY]
                                                                           │
    ┌──────────────────────────────────────────────────────────────────────┘
    ▼
 [WAKE SPRINT]
   1. Check `tools/batch_manifest.py status` (if BACKSTOP LOCKED -> jump to DREAM)
-  2. Check `tools/check_quotas.py` (if quota_sync enabled -> rebalance worker routing)
-  3. Fan out parallel Depth-1 discovery across configured orthogonal tracks
-     - Apply Negative Anti-Drift Filter before archiving
-     - Apply 1-hop upstream primary rule; escalate load-bearing gated primaries
+  2. Check `tools/check_quotas.py --record-history` (empirical pp/wave burn & reset confirmation)
+  3. Screen existing `kb/` before fanning out Depth-1 workers across orthogonal open-within-category tracks
+     - Isolate fast-signal / non-academic channels from academic PDF sweeps
+     - Apply Negative Anti-Drift Filter + 1-hop upstream primary rule; escalate gated primaries
   4. Run `Triage-Before-Extract` (`TIER A` extract | `TIER B` fold | `TIER C` -> `triaged_skip`)
   5. Parallel `Extractors` (single-writer `kb/sources/` + `kb/metrics/`) -> `verify_citations.py`
-  6. Topic-partitioned `Analyzers` (1 writer/hub file) -> update canonical hubs
+  6. Topic-partitioned `Analyzers` (strictly 1 writer/hub file) -> update canonical hubs
+  7. Mandatory `mechanical_workhorse` `W6` Hygiene Audit (citations, YAML, cross-wake echoes, spot-checks)
    │
    ▼
 [DREAM CONSOLIDATION]
-  1. Single-writer `Organizer` (under `.local/organizer.lock`):
-     - Fold micro-notes into canonical hubs (respecting `max_primary_hubs`)
-     - Quarantine expired unreferenced loose notes (`ttl_sprints`) & `TIER C` to `kb/archive/`
-     - Collapse `cites_same_primary_as` echoes; enforce `## Current picture` on >8 KB hubs
-     - Maintain single ranked `kb/open_questions/_backlog.md` (<= `max_backlog_items`)
-     - Update `kb/_index.md` (<= 200 lines) and run `bm reindex`
-  2. Update `kb/hypotheses.md` (tournament rubric: explanatory reach, novelty, empirical support
-     + counterevidence, leverage/importance, discriminative power; urgency separated from Band 1 support)
-  3. Sync `notes/LANDSCAPE_MAP.md` & `notes/CURRENT_SYNTHESIS.md` with shared Dream ID
-  4. Run `tools/verify_citations.py` across `kb/` + all configured `synthesis_docs` (`0` errors)
-  5. Every `red_team.cadence_dreams` Dreams: invoke stateless Red-Teamer (`GATEKEEPER_PERSONA.md`)
+  1. Fix all `W6` `[HIGH]` and fixable `[MEDIUM]` catches; run single-writer `Organizer` (`.local/organizer.lock`)
+  2. Every `consolidation_every_dreams` (default 10–12) OR on `tools/corpus_health.py` bloat/staleness alert:
+     run a **Zero-Discovery Structural Consolidation Dream** (refresh inline `hypotheses.md` cards,
+     prune `_backlog.md` & `escalations.md`, split hubs > `max_hub_kb`, distill chronological `LANDSCAPE_MAP.md`)
+  3. Run `tools/verify_citations.py` (`kb/` + all `synthesis_docs`, `0` errors) + `tools/corpus_health.py`
+  4. Every `red_team.cadence_dreams` Dreams: invoke stateless Red-Teamer (`GATEKEEPER_PERSONA.md`)
      -> returns 1 rival thesis, <= 2 concrete objections (locator + failure + reversal), 1 blind spot
      -> Chief adjudicates ONCE via Anti-Neuroticism Filter (zero circular spirals)
+  5. Every `strategic_checkin_every_dreams` (default 6–9) Dreams: emit a **Strategic-POV Check-In**
+     (intelligence, not an entry list: marginal novelty of last 3 waves, Band 1/2/3 balance, top gaps)
    │
-   ├──(Owner explicitly unlocks Drafting)--> [DRAFTING PHASE (Layer 3 Hook)]
-   └──(Otherwise)--------------------------> [NEXT WAKE SPRINT] (or clean context rotation at ~55-60%)
+   ├──(Diminishing returns detected -> STAGE 2 SATURATION GATE: Owner review/pivot checkpoint)
+   │       │
+   │       ▼
+   │  [STAGE 3: BOUNDED PRE-DRAFTING REFINEMENT (Finite N-Phase Contract -> HARD STOP)]
+   │    a) Zero-discovery KB debt & synthesis catch-up
+   │    b) Prospective Pre-Campaign Adversarial Plan Review (`stateless_red_teamer` at max effort)
+   │    c) 2–3 strictly bounded, open-within-category gap-closing Wakes (incremental architecture rows)
+   │    d) Linked Architecture Package (`THEMATIC_SYNTHESIS_MAP`, `SCENARIO_MATRIX`, `FEASIBILITY_MATRIX`)
+   │    e) Holistic Architecture Red-Team -> single adjudication -> `verify_citations.py` -> HARD STOP (PAUSED)
+   │       │
+   │       └──(Owner explicitly unlocks Drafting)--> [STAGE 4: DRAFTING PHASE (Layer 3 Hook)]
+   │
+   └──(Otherwise)--------------------------> [NEXT WAKE SPRINT] (clean context rotation at ~55–60%)
 ```
 
 ---

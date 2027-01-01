@@ -32,7 +32,8 @@ Engine Reference: [ENGINE.md](ENGINE.md) | Config: [config/project.json](config/
   - **`TIER A` (Deep Extract & Analyze):** {{TIER_A_CRITERIA}}
   - **`TIER B` (Fold 1–3 Rows Into Existing Hub):** {{TIER_B_CRITERIA}}
   - **`TIER C` (Quarantine Immediately -> `triaged_skip`):** {{TIER_C_CRITERIA}}
-- **1-Hop Upstream Primary Rule:** Always follow outbound links 1–2 hops upstream to reachable primaries (papers, legal/official texts, datasets, filings, code repos) before calling `tools/ingest_source.py`.
+- **1-Hop Upstream Primary Rule & Existing-KB Pre-Screening:** Screen already-archived `kb/` hubs before ingesting so new waves build atop existing primaries rather than re-harvesting solved ground. Always follow outbound links 1–2 hops upstream to reachable primaries (papers, legal/official texts, datasets, filings, code repos) before calling `tools/ingest_source.py`.
+- **Open-Within-Category Standard & Fast-Signal Isolation:** Define discovery tracks by causal mechanism, falsifiable question, or transfer test (never prescriptive fixed reading lists or irrelevant geographic filters). Isolate fast-signal / non-academic channels (Substacks, practitioner posts, X, pluggable queryable news feeds) from academic-PDF tracks so workers do not default exclusively to frictionless PDFs.
 
 ---
 
@@ -60,7 +61,8 @@ Engine Reference: [ENGINE.md](ENGINE.md) | Config: [config/project.json](config/
   3. Competitive hypothesis tournament (`kb/hypotheses.md` — separating *urgency/importance* from *Band 1 empirical support*)
   4. Full-landscape synthesis (`notes/LANDSCAPE_MAP.md`)
   5. Compact executive state & next-Wake agenda (`notes/CURRENT_SYNTHESIS.md`)
-- **Verification (`tools/verify_citations.py`):** Run at `0` LLM tokens across `kb/` plus every file in `config/project.json -> synthesis_docs` (`0` errors required every Dream).
+- **Verification & Portfolio Health Telemetry (`tools/verify_citations.py`, `tools/corpus_health.py`):** Run deterministic `W6` hygiene audits after every Wake (`mechanical_workhorse`), run `tools/verify_citations.py` across `kb/` plus every `synthesis_docs` file every Dream (`0` errors required), and run `tools/corpus_health.py` periodically to detect Band 2/3 starvation, single-host concentration drift, control-doc staleness, and hub/map bloat.
+- **Lifecycle Gates (Consolidation -> Saturation -> Bounded Refinement -> Hard Stop):** Run a zero-discovery Structural Consolidation Dream every `10–12` Dreams (or on `corpus_health.py` alert); emit Strategic-POV Check-Ins every `6–9` Dreams; and upon detecting diminishing returns on broad sweeping, transition via a **Prospective Pre-Pivot Adversarial Plan Review** into a finite **Bounded Pre-Drafting Refinement** contract (linked Thematic/Scenario/Feasibility views, strict separation of elapsed vs. mandated vs. proposed clocks, optional quarantined backstage speculative stress-testing in `notes/backstage-*.md` with zero citation leakage) ending in a **HARD STOP (PAUSED)** for Owner Drafting sign-off.
 
 ---
 

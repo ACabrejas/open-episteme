@@ -13,12 +13,15 @@ import argparse
 from datetime import datetime, timezone
 import json
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
 import threading
 from typing import Any
 
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_HISTORY_PATH = ROOT / ".local/quota_history.jsonl"
 KNOWN_CLIS = ("agy", "codex", "claude", "opencode")
 DEFAULT_FLOOR_PCT = 5.0
 DEFAULT_CAUTION_PCT = 15.0
@@ -315,10 +318,127 @@ def probe_integrations() -> dict[str, dict[str, bool]]:
     }
 
 
+def load_quota_history(history_path: Path) -> list[dict[str, Any]]:
+    if not history_path.exists() or not history_path.is_file():
+        return []
+    rows: list[dict[str, Any]] = []
+    for line in history_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+            if isinstance(obj, dict):
+                rows.append(obj)
+        except Exception:
+            continue
+    return rows
+
+
+def record_quota_snapshot(
+    history_path: Path,
+    checked_utc: str,
+    clis: dict[str, dict[str, Any]],
+    wave_id: str | None = None,
+) -> dict[str, Any]:
+    buckets_flat: dict[str, dict[str, Any]] = {}
+    for name, info in clis.items():
+        q = info.get("quota") or {}
+        if not q.get("ok"):
+            continue
+        for bid, stats in (q.get("buckets") or {}).items():
+            buckets_flat[f"{name}:{bid}"] = {
+                "remaining_pct": stats.get("remaining_pct"),
+                "reset_utc": stats.get("reset_utc"),
+                "hours_to_reset": stats.get("hours_to_reset"),
+                "daily_headroom_pp": stats.get("daily_headroom_pp"),
+            }
+    entry: dict[str, Any] = {
+        "checked_utc": checked_utc,
+        "wave_id": wave_id,
+        "buckets": buckets_flat,
+    }
+    history_path.parent.mkdir(parents=True, exist_ok=True)
+    with history_path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry, sort_keys=True) + "\n")
+    return entry
+
+
+def analyze_quota_history(
+    clis: dict[str, dict[str, Any]],
+    history: list[dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """Compute empirical observed pp/wave burn & detect unconfirmed rolling resets."""
+    out: dict[str, dict[str, Any]] = {}
+    for name, info in clis.items():
+        q = info.get("quota") or {}
+        if not q.get("ok"):
+            continue
+        for bid, stats in (q.get("buckets") or {}).items():
+            key = f"{name}:{bid}"
+            rem = stats.get("remaining_pct")
+            hrs = stats.get("hours_to_reset")
+            cur_rst = stats.get("reset_utc")
+            is_weekly = stats.get("daily_headroom_pp") is not None
+
+            # Collect matching historical series for this bucket
+            pts = [
+                (r.get("wave_id"), r["buckets"][key])
+                for r in history
+                if isinstance(r.get("buckets"), dict) and key in r["buckets"]
+            ]
+
+            # Detect rolling unconfirmed reset (e.g., 100% with full 168h rolling reset or >= +30pp jump)
+            reset_state = "LOCKED"
+            if is_weekly and rem is not None:
+                prev_rem = pts[-1][1].get("remaining_pct") if pts else None
+                prev_rst = pts[-1][1].get("reset_utc") if pts else None
+                if rem >= 99.9 and hrs is not None and hrs >= 167.9:
+                    if prev_rst is None or prev_rst != cur_rst:
+                        reset_state = "RESET_UNCONFIRMED_UNTIL_NEXT_CALL"
+                elif prev_rem is not None and (rem - prev_rem) >= 30.0 and prev_rst != cur_rst:
+                    reset_state = "RESET_DETECTED_LOCKED"
+
+            # Empirical positive burn deltas within same reset window (excluding resets)
+            deltas: list[float] = []
+            wave_deltas: list[float] = []
+            for idx in range(1, len(pts)):
+                w_prev, p_prev = pts[idx - 1]
+                w_cur, p_cur = pts[idx]
+                r_prev = p_prev.get("remaining_pct")
+                r_cur = p_cur.get("remaining_pct")
+                if r_prev is None or r_cur is None:
+                    continue
+                if p_prev.get("reset_utc") != p_cur.get("reset_utc"):
+                    continue
+                burn = round(r_prev - r_cur, 2)
+                if burn >= 0:
+                    deltas.append(burn)
+                    if w_cur and w_cur != w_prev:
+                        wave_deltas.append(burn)
+
+            avg_burn = round(sum(wave_deltas) / len(wave_deltas), 2) if wave_deltas else (
+                round(sum(deltas) / len(deltas), 2) if deltas else None
+            )
+            est_waves_left = (
+                round(rem / avg_burn, 1)
+                if (rem is not None and avg_burn is not None and avg_burn > 0.05)
+                else None
+            )
+            out[key] = {
+                "reset_state": reset_state,
+                "samples": len(pts),
+                "observed_avg_burn_pp": avg_burn,
+                "estimated_waves_remaining": est_waves_left,
+            }
+    return out
+
+
 def summarize(
     clis: dict[str, dict[str, Any]],
     floor_pct: float = DEFAULT_FLOOR_PCT,
     caution_pct: float = DEFAULT_CAUTION_PCT,
+    history_stats: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     available_clis = [name for name, info in clis.items() if info.get("available")]
     telemetry_clis: list[str] = []
@@ -350,6 +470,13 @@ def summarize(
                     )
         elif quota.get("error"):
             warnings.append(f"{name} quota probe failed: {quota['error']}")
+
+    for bkey, hst in (history_stats or {}).items():
+        if hst.get("reset_state") == "RESET_UNCONFIRMED_UNTIL_NEXT_CALL":
+            warnings.append(
+                f"{bkey} reports 100% with a full rolling window (RESET_UNCONFIRMED_UNTIL_NEXT_CALL); "
+                "confirm locked reset timestamp after the next live call before heavily rebalancing."
+            )
 
     if not available_clis:
         guidance = "No known agent CLIs detected on PATH; configure runtime bindings manually."
@@ -428,18 +555,38 @@ def main() -> int:
     )
     parser.add_argument("--floor-pct", type=float, default=DEFAULT_FLOOR_PCT)
     parser.add_argument("--caution-pct", type=float, default=DEFAULT_CAUTION_PCT)
+    parser.add_argument(
+        "--record-history",
+        action="store_true",
+        help="Append this snapshot to .local/quota_history.jsonl for empirical burn-rate tracking.",
+    )
+    parser.add_argument("--wave-id", default=None, help="Optional wave/dream tag when recording history.")
+    parser.add_argument("--history-path", default=None, help="Override quota history JSONL path.")
     args = parser.parse_args()
 
     now_utc = datetime.now(timezone.utc)
+    checked_utc = now_utc.isoformat().replace("+00:00", "Z")
     clis = probe_clis(now_utc, skip_live_quota=args.skip_live_quota)
     integrations = probe_integrations()
-    summary = summarize(clis, floor_pct=args.floor_pct, caution_pct=args.caution_pct)
+
+    hist_path = Path(args.history_path) if args.history_path else DEFAULT_HISTORY_PATH
+    history = load_quota_history(hist_path)
+    history_stats = analyze_quota_history(clis, history)
+    if args.record_history:
+        record_quota_snapshot(hist_path, checked_utc, clis, wave_id=args.wave_id)
+    summary = summarize(
+        clis,
+        floor_pct=args.floor_pct,
+        caution_pct=args.caution_pct,
+        history_stats=history_stats,
+    )
 
     report = {
-        "checked_utc": now_utc.isoformat().replace("+00:00", "Z"),
+        "checked_utc": checked_utc,
         "checked_local": _fmt_local(now_utc),
         "clis": clis,
         "integrations": integrations,
+        "history_stats": history_stats,
         "summary": summary,
     }
     if args.json:

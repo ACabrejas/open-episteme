@@ -23,8 +23,11 @@ $bm = "$HOME\.local\bin\bm.exe"
 & $py tools/batch_manifest.py status
 & $py tools/batch_manifest.py status --markdown
 
-# 2. Check live CLI quota headroom (if quota_sync.enabled in config/runtime.json)
-& $py tools/check_quotas.py --json
+# 2. Check live CLI quota headroom & log empirical burn history (if quota_sync.enabled)
+& $py tools/check_quotas.py --json --record-history --wave-id wake-N
+
+# 2b. Check zero-token portfolio health, Band 2/3 balance, host concentration & doc staleness
+& $py tools/corpus_health.py --json
 
 # 3. Atomic batch claiming, triage skipping & verified completion
 & $py tools/batch_manifest.py sync
@@ -49,11 +52,12 @@ Run `tools/batch_manifest.py status`. Whenever **`[BACKSTOP: DISCOVERY LOCKED]`*
 - **STOP external web/social discovery immediately** (Owner `inbox/` uploads always bypass the lock as `TIER A`).
 - Run **`Triage + Dream` consolidation** until all counters clear below cap.
 
-### Phase 1: `WAKE` Sprint (Discovery, Triage, Extraction & Hub Folding)
-1. **Reserve manifest capacity** so parallel branches do not mid-wave-trip `max_unprocessed`.
-2. **Dispatch parallel Depth-1 workers** according to `config/runtime.json`:
-   - Route open-ended thread-pulling, hub folding, and visual PDF slices (`W4`) to `discovery_multimodal_workhorse`.
-   - Route `Triage-Before-Extract`, clean text-layer `Extractor` batches, and routine hygiene sweeps to `mechanical_workhorse`.
+### Phase 1: `WAKE` Sprint (Discovery, Triage, Extraction, Hub Folding & `W6` Hygiene)
+1. **Reserve manifest capacity & screen existing KB first:** Cap new intake globally at `max(0, max_unprocessed - 2 - pending - extracted - leased)`. Brief every worker on already-archived `kb/` coverage in its topic so waves build *on top of* existing `SRC-xxxx` records instead of re-harvesting solved ground.
+2. **Dispatch parallel Depth-1 workers (`Open-Within-Category` Standard):**
+   - Define each track by **causal mechanism, falsifiable question, or transfer test**—never fixed author reading lists or irrelevant geographic filters (list known works strictly as optional starting seeds).
+   - **Isolate fast-signal / non-academic (`T3`) channels** (practitioner blogs, Substacks, queryable news feeds, technical threads) into dedicated tracks or explicit channel floors so workers never default exclusively to clean academic PDFs.
+   - Route open-ended thread-pulling, hub folding, and visual PDF slices (`W4`) to `discovery_multimodal_workhorse`; route `Triage-Before-Extract`, clean text-layer `Extractor` batches, and `W6` hygiene sweeps to `mechanical_workhorse`.
    - Keep worker return payloads under `<15` lines of touched paths + headline findings (filesystem-direct pattern; never flood Chief context with raw PDFs).
 3. **Apply Negative Anti-Drift Filter + `Triage-Before-Extract`:**
    - Reject `config/project.json -> anti_drift_reject_examples` before archiving whenever possible.
@@ -62,30 +66,41 @@ Run `tools/batch_manifest.py status`. Whenever **`[BACKSTOP: DISCOVERY LOCKED]`*
      - **`TIER B`:** Fold 1–3 concise supporting rows into an existing canonical hub.
      - **`TIER C`:** Immediately mark `triaged_skip` via `tools/batch_manifest.py complete <SRC> --stage triaged_skip --reason "..."` (`raw/` stays immutable).
 4. **Topic-Partitioned `Analyzer` Folding:** Assign strictly **1 worker per target canonical hub file** (`0%` overwrite loss) to fold verified extracts into existing hubs (`config/project.json -> hub_directories`), close superseded same-basis metrics with `valid_to`, and log genuine `CONFLICT:` pairs sharply with verbatim error bars.
+5. **Mandatory Post-Wake Mechanical `W6` Hygiene Audit (`mechanical_workhorse`):**
+   - Before integrating a Wake into Dream synthesis, run a read-only `W6` pass auditing ONLY that Wake's new source/metrics notes, track memos, and modified hubs: deterministic `verify_citations.py`, `yaml.safe_load` + `maturity_tier`/`type: metrics-table` schema check, cross-wake URL/SHA-256/same-document echo scan, and 20–30 headline figure spot-checks directly against `raw/md/`.
+   - Chief fixes 100% of `[HIGH]` and fixable `[MEDIUM]` catches before Dream integration.
 
-### Phase 2: `DREAM` Consolidation & Living Synthesis
+### Phase 2: `DREAM` Consolidation, Health Telemetry & Living Synthesis
 1. **Single-Writer `Organizer` (under `.local/organizer.lock`):**
    - Fold duplicate slugs via `MOVED TO [[canonical-slug]]` stubs -> repoint `[[wikilinks]]` -> `tools/batch_manifest.py sweep-stubs --apply`.
    - Quarantine `TIER C` notes, merged `TIER B` micro-files, and unreferenced loose exploratory micro-notes older than `ttl_sprints` into `kb/archive/`.
-   - Collapse `cites_same_primary_as` echoes so each primary origin is counted strictly once.
+   - Collapse `cites_same_primary_as` echoes reciprocally so each primary origin is counted strictly once.
    - Enforce `## Current picture` (`<= 30` lines) on all hub files `> 8,000` chars; cap `kb/_index.md` at `<= 200` lines and `kb/open_questions/_backlog.md` at `<= max_backlog_items` (no per-source open-question file sprawl).
    - Run `bm reindex`.
-2. **Hypothesis Tournament & Living Maps (Owned by Chief Coordinator):**
+2. **Hypothesis Tournament, Living Maps & Clock Hygiene (Owned by Chief Coordinator):**
    - Update `kb/hypotheses.md` (`Core Spine` / `Contender` / `Speculative` / `Falsified` / `Archived`), separating `Established Baseline Facts` from competing `Active Strategic Hypotheses` scored on: *(1) cross-domain explanatory reach, (2) novelty vs. prevailing orthodoxy, (3) empirical support + sharpest counterevidence, (4) strategic/decision leverage if true, (5) discriminative power against rivals*. Separate **urgency/importance** from **Band 1 empirical support** while keeping evidentiary band tags explicit.
+   - Never collapse distinct clock types (elapsed historical intervals vs. mandated statutory deadlines vs. proposed draft transitions) into one composite range.
    - Sync `notes/LANDSCAPE_MAP.md` and `notes/CURRENT_SYNTHESIS.md` with one shared Dream ID.
-3. **Full Deterministic Citation Verification:**
+3. **Full Deterministic Citation Verification & Portfolio Health Audit:**
    - Run `tools/verify_citations.py` across `kb/` **plus** every configured synthesis doc in `config/project.json -> synthesis_docs` (`0` errors required).
+   - Run `tools/corpus_health.py` (every Red-Team Dream or every 3 Dreams).
+4. **Scheduled Zero-Discovery Structural Consolidation Dream (`Every ~10–12 Dreams` or on `corpus_health.py` Alert):**
+   - Pause external discovery for 1 Dream to clear synthesis debt: rewrite changed inline `kb/hypotheses.md` cards (preserving archived/frozen entries), refresh `kb/open_questions/_backlog.md` & `kb/escalations.md`, normalize schema drift (`tier:` -> `maturity_tier:`), split oversized hubs (`> max_hub_kb`), and distill bloated chronological `notes/LANDSCAPE_MAP.md` deltas into thematic pillars.
 
-### Phase 3: Periodic Stateless Red-Teaming (Every `red_team.cadence_dreams` Dreams, When Enabled)
-1. Invoke a **fresh stateless instance** of `config/runtime.json -> roles.stateless_red_teamer` armed with `notes/GATEKEEPER_PERSONA.md`.
-2. **Strict Non-Circular Output Contract:** Red-teamer forms an independent rival hypothesis from recent evidence before reviewing latest `notes/LANDSCAPE_MAP.md` deltas, returning strictly:
-   - **1 Rival Thesis**
-   - **`<= 2` Concrete Objections** (`exact file + [SRC-xxxx, p. N]` or explicit gap + specific failure + concrete reversal/test condition)
-   - **1 Blind Spot**
-3. **Single-Pass Anti-Neuroticism Adjudication (Chief Coordinator):**
-   - **Always retain:** Hard factual/arithmetic/locator/denominator/echo catches, genuine contradicting evidence, real legal/institutional/technical feasibility barriers, and true blind spots.
-   - **Auto-reject:** Neurotic Band 2/3 suppression (rejecting enabled fast signals or conditioned forecasts solely for being early/noisy or lacking RCTs), steering back toward `anti_drift_reject_examples` micro-proxies, perfectionist paralysis, or unsupported diametric inversions.
-   - Adjudicate **once** (adopt, narrow, or log dissent once—never enter circular rebuttal loops; red-teamer has zero Wake topic veto).
+### Phase 3: Periodic & Pre-Pivot Stateless Red-Teaming
+1. **Periodic Retrospective Red-Team (Every `red_team.cadence_dreams` Dreams, When Enabled):**
+   - Invoke a **fresh stateless instance** of `config/runtime.json -> roles.stateless_red_teamer` armed with `notes/GATEKEEPER_PERSONA.md`.
+   - **Strict Non-Circular Output Contract:** Red-teamer forms an independent rival hypothesis from recent evidence before reviewing latest `notes/LANDSCAPE_MAP.md` deltas, returning strictly: **1 Rival Thesis**, **`<= 2` Concrete Objections** (`exact file + [SRC-xxxx, p. N]` or explicit gap + specific failure + concrete reversal/test condition), and **1 Blind Spot**.
+   - **Single-Pass Anti-Neuroticism Adjudication (Chief Coordinator):** Always retain hard factual/arithmetic/locator/denominator/echo catches, genuine counterevidence, real feasibility barriers, and true blind spots; auto-reject neurotic Band 2/3 suppression, micro-proxy drift, or unsupported diametric inversions. Adjudicate **once** (never enter circular rebuttal loops; red-teamer has zero Wake topic veto).
+2. **Prospective Pre-Pivot / Pre-Campaign Adversarial Plan Review:**
+   - Whenever transitioning from Stage 1 (Broad Discovery) -> Stage 3 (Bounded Pre-Drafting Refinement) or Stage 3 -> Stage 4 (Drafting), run one stateless `stateless_red_teamer` review on the proposed campaign plan *before* launching workers—auditing for re-harvesting of existing `kb/` ground, false baseline premises, parallel sequencing bugs, and missing stress-test mechanisms.
+
+### Phase 4: Strategic Check-Ins, Saturation Detection & Bounded Pre-Drafting Refinement
+1. **Scheduled Strategic-POV Check-In (`Every 6–9 Dreams`):** Produce a compact executive intelligence assessment (*never an entry list*): emerging strategic pillars, marginal novelty of the last 3 waves, Band 1/2/3 balance (`corpus_health.py`), empirical quota runway (`check_quotas.py`), top remaining blind spots, and whether broad sweeping is hitting diminishing returns.
+2. **Saturation & Pivot Gate:** When consecutive waves confirm existing structural laws without shifting core pillars, raise an Owner checkpoint (`inbox/OWNER_TASKS.md` or `Client.put_task`) offering: *Continue Broad* | *Zero-Discovery Consolidation* | *Pivot to Bounded Pre-Drafting Refinement*.
+3. **Bounded Pre-Drafting Refinement Contract (Finite Phases -> HARD STOP):**
+   - **Zero-discovery KB debt cleanup** -> **Prospective Adversarial Plan Review** -> **2–3 bounded open-within-category closing Wakes** (building architecture rows incrementally at each Dream) -> **Three Linked Pre-Drafting Views** (`notes/THEMATIC_SYNTHESIS_MAP.md`, `notes/ACCELERATION_SCENARIO_MATRIX.md` [with cross-regime shocks + No-Regrets vs. Trigger-Gated levers], `notes/POLICY_FEASIBILITY_MATRIX.md` [deep-costing top priority choices + explicit steelman of current rules]) -> **Holistic Architecture Red-Team** -> full `verify_citations.py` + manual leakage check -> **HARD STOP (PAUSED)** for Owner Drafting sign-off.
+4. **Optional Backstage Speculative Stress-Test (`notes/backstage-*.md`):** If enabled for unprecedented future-facing domains, keep speculative/fictional thought experiments strictly quarantined in `notes/backstage-*.md` (*Fictional Premise -> Broken Assumption -> Observable Test*); promote **only independently anchored conditional mechanisms** into scenario matrices and run a manual zero-leakage check confirming no speculative plots, quotes, or backlinks appear in institutional prose or `kb/`.
 
 ---
 
