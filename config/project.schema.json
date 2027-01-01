@@ -33,11 +33,16 @@
       "type": "object",
       "required": ["working_language"],
       "properties": {
-        "working_language": { "type": "string", "minLength": 2 },
+        "working_language": {
+          "type": "string",
+          "minLength": 2,
+          "description": "Language for user dialogue, KB notes/synthesis, and deliverables ONLY."
+        },
         "source_languages": {
           "type": "array",
           "minItems": 1,
-          "items": { "type": "string", "minLength": 2 }
+          "items": { "type": "string", "minLength": 2 },
+          "description": "Defaults to [\"all_relevant\"] so source discovery covers every language relevant to the topic; narrow to explicit languages only if the user explicitly requests it."
         },
         "keep_verbatim_quotes_in_source_language": { "type": "boolean" }
       }
@@ -163,6 +168,25 @@
         "enable_visual_pdf_slices": { "type": "boolean" },
         "enable_x_search": { "type": "boolean" },
         "enable_external_news_feed": { "type": "boolean" }
+      }
+    },
+    "news_backquery": {
+      "type": "object",
+      "required": ["enabled"],
+      "description": "Optional stateless on-demand news & feed back-query configuration (OFF by default).",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "config_file": { "type": "string", "minLength": 5 },
+        "lookback_preset": {
+          "type": "string",
+          "enum": ["fast_moving_60_120d", "policy_industrial_180_365d", "custom"]
+        },
+        "default_lookback_days": { "type": "integer", "minimum": 7, "maximum": 1825 },
+        "enabled_adapters": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["rss", "gnews", "hn", "openalex", "x"] }
+        },
+        "max_runs_per_stage": { "type": "integer", "minimum": 1, "maximum": 10 }
       }
     },
     "lifecycle": {

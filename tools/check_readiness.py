@@ -233,6 +233,37 @@ def check_readiness(root: Path, allow_unsigned: bool = False) -> dict[str, Any]:
                     "project.json.owner_signoff.approved must be true (or pass --allow-unsigned for pre-signoff check)"
                 )
 
+        # Optional news_backquery gate: zero checks when absent or enabled != true.
+        nbq = project_cfg.get("news_backquery")
+        if isinstance(nbq, dict) and nbq.get("enabled") is True:
+            cfg_rel = str(nbq.get("config_file") or "config/news_feeds.json").strip().replace("\\", "/")
+            checked_files.append(cfg_rel)
+            feeds_path = root / cfg_rel
+            feeds_cfg = _load_json_object(feeds_path, cfg_rel, errors)
+            if feeds_cfg is not None:
+                nf_schema_path = root / "config/news_feeds.schema.json"
+                if nf_schema_path.exists():
+                    try:
+                        nf_schema = json.loads(nf_schema_path.read_text(encoding="utf-8"))
+                        _validate_against_schema(feeds_cfg, nf_schema, nf_schema, cfg_rel, errors)
+                    except Exception as exc:
+                        errors.append(f"Failed to load config/news_feeds.schema.json: {exc}")
+                raw_text = feeds_path.read_text(encoding="utf-8", errors="replace")
+                for lineno, line in enumerate(raw_text.splitlines(), 1):
+                    match = PLACEHOLDER_RE.search(line)
+                    if match:
+                        errors.append(f"{cfg_rel}:{lineno}: unfilled placeholder {match.group(0)!r}")
+                enabled_count = sum(
+                    1
+                    for section in ("feeds", "queries", "x_queries")
+                    for entry in (feeds_cfg.get(section) or [])
+                    if isinstance(entry, dict) and entry.get("enabled", True) is True
+                )
+                if enabled_count < 1:
+                    errors.append(
+                        f"{cfg_rel}: must include at least 1 enabled entry in feeds, queries, or x_queries when news_backquery.enabled is true"
+                    )
+
     # Validate runtime.json against schema (if present) plus all 4 required roles.
     if runtime_cfg is not None:
         r_schema_path = root / "config/runtime.schema.json"

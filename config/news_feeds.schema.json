@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Open Episteme News & Feed Back-Query Roster",
+  "description": "Curated, live-validated feeds, multilingual queries, and evolution log for bounded on-demand news back-queries.",
+  "type": "object",
+  "required": ["version", "default_lookback_days", "enabled_adapters"],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "default_lookback_days": {
+      "type": "integer",
+      "minimum": 7,
+      "maximum": 1825
+    },
+    "enabled_adapters": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "enum": ["rss", "gnews", "hn", "openalex", "x"]
+      }
+    },
+    "gnews_locales": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["hl", "gl", "ceid"],
+        "properties": {
+          "hl": { "type": "string", "minLength": 2 },
+          "gl": { "type": "string", "minLength": 2 },
+          "ceid": { "type": "string", "minLength": 4 }
+        }
+      }
+    },
+    "feeds": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "url", "lang", "category", "enabled"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{1,62}$" },
+          "name": { "type": "string", "minLength": 2 },
+          "url": { "type": "string", "pattern": "^https?://[^\\s]+$" },
+          "lang": { "type": "string", "minLength": 2 },
+          "category": { "type": "string", "minLength": 2 },
+          "tier_hint": {
+            "type": "string",
+            "enum": ["T1_OFFICIAL_EMPIRICAL", "T2_PREPRINT_LAB_POLICY", "T3_FAST_SIGNAL"]
+          },
+          "keywords": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 2 },
+            "description": "Optional case-insensitive substring filter for broad general-news RSS feeds."
+          },
+          "enabled": { "type": "boolean" },
+          "added_at": { "type": "string" },
+          "added_reason": { "type": "string" },
+          "dream_id": { "type": "string" },
+          "last_validated": { "type": "string" },
+          "status": { "type": "string", "enum": ["ok", "stale", "error", "dead", "unverified"] }
+        }
+      }
+    },
+    "queries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "query", "adapters", "lang", "category", "enabled"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{1,62}$" },
+          "query": { "type": "string", "minLength": 2 },
+          "adapters": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "enum": ["gnews", "hn", "openalex"] }
+          },
+          "lang": { "type": "string", "minLength": 2 },
+          "gnews_locale": {
+            "type": "object",
+            "required": ["hl", "gl", "ceid"],
+            "properties": {
+              "hl": { "type": "string", "minLength": 2 },
+              "gl": { "type": "string", "minLength": 2 },
+              "ceid": { "type": "string", "minLength": 4 }
+            }
+          },
+          "min_points": { "type": "integer", "minimum": 0 },
+          "category": { "type": "string", "minLength": 2 },
+          "enabled": { "type": "boolean" },
+          "added_at": { "type": "string" },
+          "added_reason": { "type": "string" },
+          "dream_id": { "type": "string" }
+        }
+      }
+    },
+    "x_queries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "query", "lang", "enabled"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{1,62}$" },
+          "query": { "type": "string", "minLength": 2 },
+          "lang": { "type": "string", "minLength": 2 },
+          "category": { "type": "string" },
+          "max_results": { "type": "integer", "minimum": 1, "maximum": 50 },
+          "enabled": { "type": "boolean" },
+          "added_at": { "type": "string" },
+          "added_reason": { "type": "string" },
+          "dream_id": { "type": "string" }
+        }
+      }
+    },
+    "evolution_log": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["date", "action", "summary"],
+        "properties": {
+          "date": { "type": "string" },
+          "dream_id": { "type": "string" },
+          "action": { "type": "string" },
+          "summary": { "type": "string" }
+        }
+      }
+    }
+  }
+}

@@ -505,6 +505,53 @@ class CheckReadinessTests(unittest.TestCase):
             self.assertFalse(res_missing["ok"])
             self.assertTrue(any("language" in e for e in res_missing["errors"]))
 
+    def test_source_languages_all_relevant_and_optional_news_backquery_gate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _build_valid_fixture(root, approved=True)
+            shutil.copy2(SCHEMAS_DIR / "news_feeds.schema.json", root / "config/news_feeds.schema.json")
+            cfg = json.loads((root / "config/project.json").read_text(encoding="utf-8"))
+            cfg["language"]["source_languages"] = ["all_relevant"]
+            # Disabled news_backquery requires zero config/news_feeds.json
+            cfg["news_backquery"] = {"enabled": False}
+            (root / "config/project.json").write_text(json.dumps(cfg), encoding="utf-8")
+            res_off = check_readiness.check_readiness(root, allow_unsigned=False)
+            self.assertTrue(res_off["ok"], res_off["errors"])
+
+            # Enabled news_backquery fails cleanly when config/news_feeds.json is missing
+            cfg["news_backquery"] = {
+                "enabled": True,
+                "config_file": "config/news_feeds.json",
+                "lookback_preset": "fast_moving_60_120d",
+                "default_lookback_days": 120,
+                "enabled_adapters": ["rss", "gnews", "openalex"],
+                "max_runs_per_stage": 3,
+            }
+            (root / "config/project.json").write_text(json.dumps(cfg), encoding="utf-8")
+            res_missing = check_readiness.check_readiness(root, allow_unsigned=False)
+            self.assertFalse(res_missing["ok"])
+            self.assertTrue(any("config/news_feeds.json" in e for e in res_missing["errors"]))
+
+            # Enabled news_backquery fails when 0 feeds/queries are enabled
+            empty_feeds = {
+                "version": 1,
+                "default_lookback_days": 120,
+                "enabled_adapters": ["rss"],
+                "feeds": [
+                    {"id": "disabled-feed", "name": "Disabled", "url": "https://example.org/rss", "lang": "en", "category": "news", "enabled": False}
+                ],
+            }
+            (root / "config/news_feeds.json").write_text(json.dumps(empty_feeds), encoding="utf-8")
+            res_empty = check_readiness.check_readiness(root, allow_unsigned=False)
+            self.assertFalse(res_empty["ok"])
+            self.assertTrue(any("at least 1 enabled entry" in e for e in res_empty["errors"]))
+
+            # Enabled news_backquery passes with valid config/news_feeds.json
+            empty_feeds["feeds"][0]["enabled"] = True
+            (root / "config/news_feeds.json").write_text(json.dumps(empty_feeds), encoding="utf-8")
+            res_on = check_readiness.check_readiness(root, allow_unsigned=False)
+            self.assertTrue(res_on["ok"], res_on["errors"])
+
     def test_detects_placeholders_missing_decision_missing_dir_and_bad_config(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
