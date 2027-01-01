@@ -22,6 +22,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urldefrag, urljoin, urlsplit, urlunsplit
 import xml.etree.ElementTree as ET
@@ -450,14 +451,18 @@ def fetch_rss_feed(client: httpx.Client, feed: dict[str, Any]) -> tuple[list[dic
             errors.append(f"rss:{fid}: redirected to consent wall")
             return items, errors
         _, raw_entries = parse_feed_xml(resp.content)
-        kw_list = [str(k).lower() for k in (feed.get("keywords") or []) if str(k).strip()]
+        kw_patterns = [
+            re.compile(rf"(?<!\w){re.escape(str(k).strip())}(?!\w)", re.IGNORECASE)
+            for k in (feed.get("keywords") or [])
+            if str(k).strip()
+        ]
         for e in raw_entries:
             canon = canonicalize_url(e.get("link"))
             if not canon:
                 continue
-            if kw_list:
-                haystack = f"{e.get('title', '')} {e.get('snippet', '')}".lower()
-                if not any(kw in haystack for kw in kw_list):
+            if kw_patterns:
+                haystack = f"{e.get('title', '')} {e.get('snippet', '')}"
+                if not any(pat.search(haystack) for pat in kw_patterns):
                     continue
             items.append({
                 "date": parse_iso_date(e.get("pub_raw")),
@@ -503,7 +508,14 @@ def fetch_gnews_query(
         "ceid": locale["ceid"],
     }
     try:
-        resp = _http_get(client, "https://news.google.com/rss/search", params=params)
+        try:
+            resp = _http_get(client, "https://news.google.com/rss/search", params=params)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 429:
+                time.sleep(2.5)
+                resp = _http_get(client, "https://news.google.com/rss/search", params=params)
+            else:
+                raise
         _, raw_entries = parse_feed_xml(resp.content)
         for e in raw_entries:
             pub_name = (e.get("source_name") or "").strip()
@@ -831,20 +843,20 @@ def _item_rank_score(item: dict[str, Any]) -> tuple[float, str, str]:
     score = 0.0
     adapters_seen = {tag.split(":", 1)[0] for tag in item.get("found_by", [])}
     if len(adapters_seen) >= 2:
-        score += 100.0
+        score += 60.0
     elif len(item.get("found_by", [])) >= 2:
-        score += 40.0
-    score += 40.0 if item.get("url_mode") == "direct" else 10.0
+        score += 25.0
+    score += 25.0 if item.get("url_mode") == "direct" else 18.0
     adapter = item.get("adapter", "")
     hint = item.get("score_hint") or {}
     if adapter == "rss":
-        score += 20.0
+        score += 10.0
     elif adapter == "hn":
-        score += min(35.0, float(hint.get("points", 0)) / 10.0)
+        score += min(30.0, float(hint.get("points", 0)) / 10.0)
     elif adapter == "openalex":
-        score += 15.0 + min(30.0, float(hint.get("cited_by_count", 0)) / 5.0)
+        score += 12.0 + min(25.0, float(hint.get("cited_by_count", 0)) / 5.0)
     elif adapter == "x":
-        score += 10.0 + min(30.0, float(hint.get("likes", 0)) / 50.0)
+        score += 10.0 + min(25.0, float(hint.get("likes", 0)) / 50.0)
     dt_str = item["date"].isoformat() if isinstance(item.get("date"), date) else str(item.get("date") or "")
     return (score, dt_str, item.get("title", "").lower())
 
@@ -960,7 +972,7 @@ def filter_dedup_rank(
     candidates = [x for x in deduped if not (hide_archived and x["already_archived"])]
     candidates.sort(key=_item_rank_score, reverse=True)
 
-    # Per-source diversity cap before global cap
+    # Per-source diversity cap before balanced global cap
     per_source_counts: dict[str, int] = defaultdict(int)
     diversified: list[dict[str, Any]] = []
     for item in candidates:
@@ -971,7 +983,29 @@ def filter_dedup_rank(
         per_source_counts[skey] += 1
         diversified.append(item)
 
-    emitted = diversified[:max_items] if max_items > 0 else diversified
+    # Round-robin across (category, adapter) buckets so no single daily adapter starves others
+    if max_items > 0 and len(diversified) > max_items:
+        buckets: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+        for it in diversified:
+            buckets[(it.get("category") or "general", it.get("adapter") or "rss")].append(it)
+        bucket_keys = sorted(buckets.keys(), key=lambda k: _item_rank_score(buckets[k][0]), reverse=True)
+        emitted: list[dict[str, Any]] = []
+        round_idx = 0
+        while len(emitted) < max_items:
+            progressed = False
+            for bk in bucket_keys:
+                blist = buckets[bk]
+                if round_idx < len(blist):
+                    emitted.append(blist[round_idx])
+                    progressed = True
+                    if len(emitted) >= max_items:
+                        break
+            if not progressed:
+                break
+            round_idx += 1
+        emitted.sort(key=_item_rank_score, reverse=True)
+    else:
+        emitted = diversified
     stats["emitted_total"] = len(emitted)
     return emitted, stats
 
@@ -1111,6 +1145,7 @@ def run_backquery(
 
     own_client = client is None
     http_client = client or httpx.Client(timeout=HTTP_TIMEOUT, follow_redirects=True)
+    gnews_queries: list[dict[str, Any]] = []
     try:
         tasks = []
         with ThreadPoolExecutor(max_workers=6) as pool:
@@ -1120,7 +1155,7 @@ def run_backquery(
             for qobj in queries:
                 q_adapters = qobj.get("adapters") or ["gnews"]
                 if "gnews" in adapters and "gnews" in q_adapters:
-                    tasks.append(pool.submit(fetch_gnews_query, http_client, qobj, from_d, to_d, default_locales))
+                    gnews_queries.append(qobj)
                 if "hn" in adapters and "hn" in q_adapters:
                     tasks.append(pool.submit(fetch_hn_query, http_client, qobj, from_d, to_d))
                 if "openalex" in adapters and "openalex" in q_adapters:
@@ -1132,6 +1167,13 @@ def run_backquery(
                     errors.extend(errs)
                 except Exception as exc:
                     errors.append(f"worker: {exc}")
+        # Polite paced gnews lane to avoid burst HTTP 429 from news.google.com
+        for idx, qobj in enumerate(gnews_queries):
+            if idx > 0 and own_client:
+                time.sleep(1.1)
+            its, errs = fetch_gnews_query(http_client, qobj, from_d, to_d, default_locales)
+            raw_items.extend(its)
+            errors.extend(errs)
     finally:
         if own_client:
             http_client.close()
@@ -1178,7 +1220,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sources", help="Comma-separated adapter override: rss,gnews,hn,openalex,x.")
     parser.add_argument("--only-ids", help="Comma-separated feed/query IDs to execute selectively.")
     parser.add_argument("--query", action="append", help="Ad-hoc query string (repeatable).")
-    parser.add_argument("--max-per-source", type=int, default=10, help="Per-source diversity cap before global cap (default 10).")
+    parser.add_argument("--max-per-source", type=int, default=6, help="Per-source diversity cap before global cap (default 6).")
     parser.add_argument("--max-items", type=int, default=120, help="Global emitted digest cap (default 120).")
     parser.add_argument("--hide-archived", action="store_true", help="Omit items already present in raw/sources.jsonl.")
     parser.add_argument("--validate-feeds", action="store_true", help="Dry-run live validation on all RSS/Atom feeds in config.")

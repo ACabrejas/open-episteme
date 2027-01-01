@@ -285,6 +285,12 @@ class NewsBackqueryUnitTests(unittest.TestCase):
             self.assertEqual(errs, [])
             self.assertEqual(len(items), 1)
             self.assertIn("Lean 4", items[0]["title"])
+            # Word-boundary guard: "ea" must NOT match "Lean"
+            items_nomatch, _ = nbq.fetch_rss_feed(
+                client,
+                {"id": "broad2", "name": "Broad2", "url": "https://example.org/feed.xml", "keywords": ["ea"]},
+            )
+            self.assertEqual(len(items_nomatch), 0)
         finally:
             client.close()
 
