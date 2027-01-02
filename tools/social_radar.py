@@ -317,12 +317,15 @@ def run_jobs(root, jobs, args, start, stop, days):
         group, argv = job["group"], job["argv"]
         cursor_seen = set()
         page_args = argv
+        pages_fetched = 0
+        max_pages = getattr(args, "max_pages", 2) or 2
         while True:
             try:
                 payload = json.loads(run_x(root, page_args))
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 errors.append({"command": argv[0], "group": group, "error": type(exc).__name__})
                 break
+            pages_fetched += 1
             bounds = (date.fromisoformat(job["from"]), date.fromisoformat(job["to"])) if "from" in job else (start, stop)
             for tweet in parse_tweets(payload, archive, archived_ids, *bounds):
                 if args.mode != "expand" and tweet["date"] and not job["from"] <= tweet["date"] <= job["to"]:
@@ -338,7 +341,7 @@ def run_jobs(root, jobs, args, start, stop, days):
                     items[tid]["found_by"].append(group)
             paging = payload.get("pagination") if isinstance(payload, dict) else None
             cursor = (paging.get("nextCursor") or paging.get("next_cursor")) if isinstance(paging, dict) else None
-            if args.mode != "expand" or not isinstance(cursor, str) or not cursor or cursor in cursor_seen:
+            if args.mode != "expand" or pages_fetched >= max_pages or not isinstance(cursor, str) or not cursor or cursor in cursor_seen:
                 break
             cursor_seen.add(cursor)
             page_args = [*argv, "--cursor", cursor]
@@ -465,6 +468,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-per-query", type=positive_int)
     parser.add_argument("--ids-file", type=Path)
     parser.add_argument("--fetch-articles", action="store_true")
+    parser.add_argument("--max-pages", type=positive_int, default=2, help="Max reply pages per expanded tweet (default 2).")
     parser.add_argument("--handles")
     parser.add_argument("--queries-file", type=Path)
     parser.add_argument("--min-likes", type=int)
