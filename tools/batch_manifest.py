@@ -21,7 +21,7 @@ BACKSTOP_MAX_UNPROCESSED = 40
 BACKSTOP_MAX_PRIMARY_HUBS = 60
 BACKSTOP_MAX_OPEN_QUESTIONS = 35
 DEFAULT_PRIMARY_HUB_DIR = "kb/mechanisms"
-TERMINAL_STATUSES = ("extracted", "analyzed", "triaged_skip")
+TERMINAL_STATUSES = ("extracted", "analyzed", "triaged_skip", "scrape_failed")
 
 
 def load_project_settings() -> dict:
@@ -267,12 +267,15 @@ def cmd_complete(args):
                 missing.append(f"{sid} (not in raw/sources.jsonl)")
                 continue
             entry = ledger["sources"][sid]
-            if args.stage == "triaged_skip":
-                entry["status"] = "triaged_skip"
+            if args.stage in ("triaged_skip", "scrape_failed"):
+                entry["status"] = args.stage
                 entry["lease_expires_at"] = None
                 entry["updated_at"] = iso(now)
                 if args.reason:
-                    entry["triage_reason"] = args.reason.strip()
+                    reason = args.reason.strip()
+                    entry["triage_reason"] = reason
+                    if args.stage == "scrape_failed":
+                        entry["scrape_failure_reason"] = reason
                 if args.owner:
                     entry["owner"] = args.owner
                 updated.append(sid)
@@ -309,7 +312,14 @@ def cmd_status(args):
         sync_internal(ledger, settings["lease_minutes"])
         save_ledger(ledger)
 
-    counts = {"pending": 0, "in_progress": 0, "extracted": 0, "analyzed": 0, "triaged_skip": 0}
+    counts = {
+        "pending": 0,
+        "in_progress": 0,
+        "extracted": 0,
+        "analyzed": 0,
+        "triaged_skip": 0,
+        "scrape_failed": 0,
+    }
     active = []
     for s in ledger["sources"].values():
         st = s.get("status", "pending")
@@ -360,7 +370,8 @@ def cmd_status(args):
             f"### Corpus Batch Status (`{summary['updated_at']}`)",
             f"- **Total Archived:** {summary['total']} | **Pending:** {counts['pending']} | "
             f"**In Progress:** {counts['in_progress']} | **Extracted:** {counts['extracted']} | "
-            f"**Analyzed:** {counts['analyzed']} | **Triaged Skip:** {counts['triaged_skip']}",
+            f"**Analyzed:** {counts['analyzed']} | **Triaged Skip:** {counts['triaged_skip']} | "
+            f"**Scrape Failed:** {counts['scrape_failed']}",
             f"- **KB Health:** Unprocessed (`pending+extracted`): {unprocessed}/{max_unprocessed} | "
             f"Active Hubs (`{primary_hub_dir}`): {active_primary_hubs}/{max_primary_hubs} | "
             f"Open-Question Files: {active_open_questions}/{max_open_questions}",
@@ -433,11 +444,11 @@ def main():
     sp_next.add_argument("--lease-minutes", type=int, default=None)
     sp_next.set_defaults(func=cmd_next)
 
-    sp_done = sub.add_parser("complete", help="Mark sources extracted, analyzed, or triaged_skip")
+    sp_done = sub.add_parser("complete", help="Mark sources extracted, analyzed, triaged_skip, or scrape_failed")
     sp_done.add_argument("source_ids", nargs="+", help="SRC-xxxx identifiers")
     sp_done.add_argument("--stage", choices=TERMINAL_STATUSES, default="extracted")
     sp_done.add_argument("--owner", help="Optional handle recording completion")
-    sp_done.add_argument("--reason", help="Optional triage reason (used with --stage triaged_skip)")
+    sp_done.add_argument("--reason", help="Optional reason (used with --stage triaged_skip or scrape_failed)")
     sp_done.set_defaults(func=cmd_complete)
 
     sp_stat = sub.add_parser("status", help="Show batch ledger summary")

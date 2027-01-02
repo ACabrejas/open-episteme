@@ -68,3 +68,11 @@ class DispatchTests(unittest.TestCase):
     def test_unknown_status_is_reported_instead_of_disappearing(self):
         with self.assertRaises(ValueError):
             self.sync(dict(status="unexpected"))
+
+    def test_scrape_failed_is_preserved_separately_from_triaged_skip(self):
+        for status in ("triaged_skip", "scrape_failed"):
+            with self.subTest(status=status):
+                record = dict(status=status, owner="triage-worker", triage_reason="Empty SPA shell")
+                self.sync(record)
+                self.assertEqual(record["status"], status)
+                self.assertIn("scrape_failed", batches.TERMINAL_STATUSES)

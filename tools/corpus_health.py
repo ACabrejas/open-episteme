@@ -18,6 +18,7 @@ from email.utils import parsedate_to_datetime
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 from typing import Any
 from urllib.parse import urlparse
@@ -27,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DREAM_RE = re.compile(r"\bDream[-_\s]+(\d+)\b", re.IGNORECASE)
 MATURITY_RE = re.compile(r"^maturity_tier:\s*['\"]?([^'\"\r\n]+)", re.MULTILINE)
 LEGACY_TIER_RE = re.compile(r"^tier:\s*['\"]?([^'\"\r\n]+)", re.MULTILINE)
+SRC_ID_RE = re.compile(r"\bSRC-\d{4}\b")
 
 DEFAULT_THRESHOLDS = {
     "min_t3_fast_signal_pct": 8.0,
@@ -34,9 +36,52 @@ DEFAULT_THRESHOLDS = {
     "max_single_host_recent_pct": 40.0,
     "recent_window": 150,
     "max_control_doc_dream_lag": 5,
+    "max_synthesis_matrix_dream_lag": 2,
     "max_hub_kb": 95.0,
     "max_landscape_map_kb": 150.0,
 }
+
+
+def extract_src_ids(text: str) -> set[str]:
+    return set(SRC_ID_RE.findall(text))
+
+
+def verify_hub_conservation(
+    before_texts: list[str],
+    after_texts: list[str],
+    allowed_drops: set[str] | None = None,
+) -> dict[str, Any]:
+    """Deterministically verify 100% unique-SRC conservation across a hub split or reorg."""
+    before_srcs: set[str] = set()
+    for t in before_texts:
+        before_srcs.update(extract_src_ids(t))
+    after_srcs: set[str] = set()
+    for t in after_texts:
+        after_srcs.update(extract_src_ids(t))
+    allowed = allowed_drops or set()
+    dropped = sorted((before_srcs - after_srcs) - allowed)
+    allowed_dropped = sorted((before_srcs - after_srcs) & allowed)
+    added = sorted(after_srcs - before_srcs)
+    return {
+        "ok": len(dropped) == 0,
+        "before_unique_srcs": len(before_srcs),
+        "after_unique_srcs": len(after_srcs),
+        "dropped_srcs": dropped,
+        "allowed_dropped_srcs": allowed_dropped,
+        "added_srcs": added,
+    }
+
+
+def _load_batch_ledger(root: Path) -> dict[str, dict[str, Any]]:
+    ledger_path = root / ".local/batches.json"
+    if not ledger_path.is_file():
+        return {}
+    try:
+        data = json.loads(ledger_path.read_text(encoding="utf-8"))
+        sources = data.get("sources") if isinstance(data, dict) else {}
+        return sources if isinstance(sources, dict) else {}
+    except Exception:
+        return {}
 
 
 def _load_project_config(root: Path) -> dict[str, Any]:
@@ -198,6 +243,9 @@ def analyze_corpus_health(
     max_hub_kb = float(lifecycle.get("max_hub_kb", DEFAULT_THRESHOLDS["max_hub_kb"]))
     max_map_kb = float(lifecycle.get("max_landscape_map_kb", DEFAULT_THRESHOLDS["max_landscape_map_kb"]))
     max_dream_lag = int(lifecycle.get("max_control_doc_dream_lag", DEFAULT_THRESHOLDS["max_control_doc_dream_lag"]))
+    max_matrix_lag = int(
+        lifecycle.get("max_synthesis_matrix_dream_lag", DEFAULT_THRESHOLDS["max_synthesis_matrix_dream_lag"])
+    )
     win_n = int(recent_window or DEFAULT_THRESHOLDS["recent_window"])
     band2_enabled = bool(bands.get("band2_fast_signals", False))
     band3_enabled = bool(bands.get("band3_conditioned_forecasts", False))
@@ -290,10 +338,24 @@ def analyze_corpus_health(
                 }
             )
 
-    # 3. Hub bloat & epistemic tag balance across hubs + landscape map
+    # 3. Hub bloat, epistemic tag balance, orphan primaries & skipped-SRC citations
+    ledger_sources = _load_batch_ledger(root)
+    skipped_or_failed = {
+        sid
+        for sid, entry in ledger_sources.items()
+        if isinstance(entry, dict) and entry.get("status") in ("triaged_skip", "scrape_failed")
+    }
+    analyzed_ids = {
+        sid
+        for sid, entry in ledger_sources.items()
+        if isinstance(entry, dict) and entry.get("status") == "analyzed"
+    }
+
     hub_dirs = cfg.get("hub_directories") or ["kb/mechanisms"]
     hub_tags = {"observed": 0, "signal": 0, "forecast": 0}
     oversized_hubs: list[dict[str, Any]] = []
+    hubs_citing_skipped: list[dict[str, Any]] = []
+    active_hub_srcs: set[str] = set()
     hub_count = 0
     for rel_dir in hub_dirs:
         hdir = root / str(rel_dir)
@@ -305,17 +367,65 @@ def analyze_corpus_health(
             if size_kb > max_hub_kb:
                 oversized_hubs.append({"path": p.relative_to(root).as_posix(), "size_kb": size_kb})
             txt = p.read_text(encoding="utf-8", errors="replace")
+            sids_in_hub = extract_src_ids(txt)
+            active_hub_srcs.update(sids_in_hub)
+            bad_refs = sorted(sids_in_hub & skipped_or_failed)
+            if bad_refs:
+                hubs_citing_skipped.append({"path": p.relative_to(root).as_posix(), "skipped_srcs": bad_refs})
             c = _count_band_tags(txt)
             for k in hub_tags:
                 hub_tags[k] += c[k]
+
+    # Also treat supporting active KB synthesis directories (e.g. eu-baseline, catalyzers) as active references
+    for extra_rel in ("kb/eu-baseline", "kb/catalyzers", "kb/entities"):
+        edir = root / extra_rel
+        if edir.is_dir() and extra_rel not in hub_dirs:
+            for p in edir.glob("*.md"):
+                active_hub_srcs.update(extract_src_ids(p.read_text(encoding="utf-8", errors="replace")))
+
+    archived_mech_srcs: set[str] = set()
+    arch_mech_dir = root / "kb/archive/mechanisms"
+    if arch_mech_dir.is_dir():
+        for p in arch_mech_dir.rglob("*.md*"):
+            if p.is_file():
+                archived_mech_srcs.update(extract_src_ids(p.read_text(encoding="utf-8", errors="replace")))
+
+    orphan_analyzed = sorted((analyzed_ids - active_hub_srcs) - archived_mech_srcs)
 
     if oversized_hubs:
         alerts.append(
             {
                 "code": "HUB_SIZE_BLOAT",
                 "severity": "MEDIUM",
-                "message": f"{len(oversized_hubs)} hub file(s) exceed {max_hub_kb:.0f} KB — split or consolidate in next Consolidation Dream.",
+                "message": (
+                    f"{len(oversized_hubs)} hub file(s) exceed {max_hub_kb:.0f} KB — split losslessly "
+                    "(verifying 100% unique-SRC conservation via --check-conservation) or deduplicate verbatim repeats."
+                ),
                 "files": oversized_hubs,
+            }
+        )
+    if hubs_citing_skipped:
+        alerts.append(
+            {
+                "code": "HUB_CITES_SKIPPED",
+                "severity": "MEDIUM",
+                "message": (
+                    f"{len(hubs_citing_skipped)} active hub(s) cite triaged_skip/scrape_failed source IDs — "
+                    "remove or replace stale references."
+                ),
+                "files": hubs_citing_skipped,
+            }
+        )
+    if orphan_analyzed:
+        alerts.append(
+            {
+                "code": "ORPHAN_ANALYZED_PRIMARY",
+                "severity": "MEDIUM",
+                "message": (
+                    f"{len(orphan_analyzed)} analyzed source(s) are not cited in any active hub "
+                    "(or archived legacy hub) — fold into canonical hubs before compressing top-level maps."
+                ),
+                "sample": orphan_analyzed[:25],
             }
         )
 
@@ -379,6 +489,48 @@ def analyze_corpus_health(
             }
         )
 
+    # 4b. Downstream synthesis matrix freshness (Thematic, Scenario, Feasibility, etc.)
+    matrix_candidates: list[Path] = []
+    for default_rel in (
+        "notes/THEMATIC_SYNTHESIS_MAP.md",
+        "notes/ACCELERATION_SCENARIO_MATRIX.md",
+        "notes/POLICY_FEASIBILITY_MATRIX.md",
+    ):
+        mp = root / default_rel
+        if mp.is_file():
+            matrix_candidates.append(mp)
+    for rel in cfg.get("synthesis_docs") or []:
+        mp = root / str(rel)
+        if (
+            mp.is_file()
+            and mp not in matrix_candidates
+            and mp.resolve() != (root / "notes/CURRENT_SYNTHESIS.md").resolve()
+            and (not map_path.exists() or mp.resolve() != map_path.resolve())
+            and any(k in mp.name.upper() for k in ("MATRIX", "THEMATIC", "SCENARIO", "FEASIBILITY"))
+        ):
+            matrix_candidates.append(mp)
+
+    matrix_dreams: dict[str, int | None] = {}
+    stale_matrices: list[dict[str, Any]] = []
+    for mp in matrix_candidates:
+        rel_key = mp.relative_to(root).as_posix()
+        d = _extract_max_dream(mp)
+        matrix_dreams[rel_key] = d
+        if cur_dream is not None and d is not None and (cur_dream - d) > max_matrix_lag:
+            stale_matrices.append({"doc": rel_key, "dream": d, "lag_dreams": cur_dream - d})
+    if stale_matrices:
+        alerts.append(
+            {
+                "code": "STALE_SYNTHESIS_MATRIX",
+                "severity": "MEDIUM",
+                "message": (
+                    f"{len(stale_matrices)} downstream synthesis matrix/map file(s) lag > {max_matrix_lag} Dreams "
+                    f"behind Dream-{cur_dream} — sync matrices in next Consolidation Dream."
+                ),
+                "stale_matrices": stale_matrices,
+            }
+        )
+
     severities = {a["severity"] for a in alerts}
     if "HIGH" in severities:
         status = "ACTION_REQUIRED_REBALANCE"
@@ -401,6 +553,9 @@ def analyze_corpus_health(
         "landscape_map_kb": map_size_kb,
         "landscape_map_tags": map_tags,
         "control_doc_dreams": doc_dreams,
+        "synthesis_matrix_dreams": matrix_dreams,
+        "orphan_analyzed_primaries": {"count": len(orphan_analyzed), "sample": orphan_analyzed[:25]},
+        "hubs_citing_skipped": hubs_citing_skipped,
         "alerts": alerts,
     }
     if channel_audit:
@@ -433,15 +588,73 @@ def render_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _run_conservation_check(args: argparse.Namespace, target_root: Path) -> int:
+    before_texts: list[str] = []
+    for bf in args.before_file or []:
+        p = Path(bf)
+        if not p.is_absolute():
+            p = target_root / p
+        before_texts.append(p.read_text(encoding="utf-8", errors="replace"))
+    for spec in args.before_git or []:
+        out = subprocess.check_output(
+            ["git", "-C", str(target_root), "show", spec],
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        before_texts.append(out)
+    after_texts: list[str] = []
+    for af in args.after or []:
+        p = Path(af)
+        if not p.is_absolute():
+            p = target_root / p
+        after_texts.append(p.read_text(encoding="utf-8", errors="replace"))
+
+    allowed: set[str] = set()
+    if args.allow_drop_skipped:
+        ledger = _load_batch_ledger(target_root)
+        allowed = {
+            sid
+            for sid, entry in ledger.items()
+            if isinstance(entry, dict) and entry.get("status") in ("triaged_skip", "scrape_failed")
+        }
+
+    result = verify_hub_conservation(before_texts, after_texts, allowed_drops=allowed)
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        status = "PASS" if result["ok"] else "FAIL"
+        print(
+            f"HUB CONSERVATION {status}: before={result['before_unique_srcs']} unique SRCs, "
+            f"after={result['after_unique_srcs']} unique SRCs, "
+            f"dropped={len(result['dropped_srcs'])}, added={len(result['added_srcs'])}"
+        )
+        if result["dropped_srcs"]:
+            print("  DROPPED SRCs:", ", ".join(result["dropped_srcs"]))
+        if result["allowed_dropped_srcs"]:
+            print("  ALLOWED DROPPED (skipped/failed):", ", ".join(result["allowed_dropped_srcs"]))
+    return 0 if result["ok"] else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="Emit JSON report.")
     parser.add_argument("--root", help="Override workspace root directory.")
     parser.add_argument("--recent-window", type=int, default=None, help="Recent manifest slice for host concentration.")
     parser.add_argument("--channel-audit", action="store_true", help="Break down archive sources by inferred channel and publication month.")
+    parser.add_argument("--check-conservation", action="store_true", help="Verify 100% unique-SRC conservation across a hub split or reorg.")
+    parser.add_argument("--before-file", action="append", help="Pre-split hub file path (repeatable).")
+    parser.add_argument("--before-git", action="append", help="Pre-split git object spec e.g. HEAD:kb/mechanisms/foo.md (repeatable).")
+    parser.add_argument("--after", action="append", help="Post-split hub file path (repeatable).")
+    parser.add_argument("--allow-drop-skipped", action="store_true", help="Permit dropping triaged_skip/scrape_failed SRC IDs.")
     args = parser.parse_args(argv)
 
     target_root = Path(args.root).resolve() if args.root else ROOT
+    if args.check_conservation:
+        if not (args.before_file or args.before_git) or not args.after:
+            parser.error("--check-conservation requires at least one --before-file/--before-git and at least one --after.")
+        return _run_conservation_check(args, target_root)
+
     report = analyze_corpus_health(target_root, recent_window=args.recent_window,
                                    channel_audit=args.channel_audit)
     if args.json:

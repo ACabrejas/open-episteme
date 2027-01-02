@@ -223,7 +223,8 @@
         "pre_pivot_plan_review": { "type": "boolean" },
         "max_hub_kb": { "type": "number", "minimum": 20 },
         "max_landscape_map_kb": { "type": "number", "minimum": 30 },
-        "max_control_doc_dream_lag": { "type": "integer", "minimum": 1 }
+        "max_control_doc_dream_lag": { "type": "integer", "minimum": 1 },
+        "max_synthesis_matrix_dream_lag": { "type": "integer", "minimum": 1 }
       }
     }
   }

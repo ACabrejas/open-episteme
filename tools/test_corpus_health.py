@@ -84,5 +84,81 @@ class ChannelAuditTests(unittest.TestCase):
         self.assertIn("0.0%", health.render_channel_audit(report))
 
 
+class IntegrityAndConservationTests(unittest.TestCase):
+    def test_detects_orphans_skipped_hub_refs_and_stale_matrices(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".local").mkdir()
+            (root / "kb/mechanisms").mkdir(parents=True)
+            (root / "kb/archive/mechanisms").mkdir(parents=True)
+            (root / "notes").mkdir()
+
+            ledger = {
+                "sources": {
+                    "SRC-0001": {"status": "analyzed"},
+                    "SRC-0002": {"status": "analyzed"},
+                    "SRC-0003": {"status": "analyzed"},
+                    "SRC-0004": {"status": "triaged_skip"},
+                    "SRC-0005": {"status": "scrape_failed"},
+                }
+            }
+            (root / ".local/batches.json").write_text(json.dumps(ledger), encoding="utf-8")
+            (root / "kb/mechanisms/hub-a.md").write_text(
+                "Valid [SRC-0001, p. 1] and stale [SRC-0004, p. 1] and failed [SRC-0005, p. 1]\n",
+                encoding="utf-8",
+            )
+            # SRC-0003 preserved in archived legacy hub (should NOT count as orphan)
+            (root / "kb/archive/mechanisms/legacy.md").write_text("Legacy [SRC-0003, p. 1]\n", encoding="utf-8")
+            (root / "notes/CURRENT_SYNTHESIS.md").write_text("Dream-61 synthesis\n", encoding="utf-8")
+            (root / "notes/THEMATIC_SYNTHESIS_MAP.md").write_text("dream_id: Dream-58\n", encoding="utf-8")
+
+            report = health.analyze_corpus_health(root)
+            codes = {a["code"] for a in report["alerts"]}
+            self.assertIn("ORPHAN_ANALYZED_PRIMARY", codes)
+            self.assertIn("HUB_CITES_SKIPPED", codes)
+            self.assertIn("STALE_SYNTHESIS_MATRIX", codes)
+            self.assertEqual(report["orphan_analyzed_primaries"]["sample"], ["SRC-0002"])
+            self.assertEqual(report["hubs_citing_skipped"][0]["skipped_srcs"], ["SRC-0004", "SRC-0005"])
+
+    def test_hub_conservation_cli_pass_fail_and_allow_drop_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".local").mkdir()
+            (root / ".local/batches.json").write_text(
+                json.dumps({"sources": {"SRC-0001": {"status": "analyzed"}, "SRC-0002": {"status": "analyzed"}, "SRC-0009": {"status": "triaged_skip"}}}),
+                encoding="utf-8",
+            )
+            before = root / "before.md"
+            part1 = root / "part1.md"
+            part2 = root / "part2.md"
+            before.write_text("A [SRC-0001, p. 1] B [SRC-0002, p. 2] C [SRC-0009, p. 1]\n", encoding="utf-8")
+            part1.write_text("A [SRC-0001, p. 1]\n", encoding="utf-8")
+            part2.write_text("B [SRC-0002, p. 2]\n", encoding="utf-8")
+
+            # Dropping SRC-0009 without --allow-drop-skipped fails
+            stdout = StringIO()
+            with redirect_stdout(stdout):
+                rc_fail = health.main(["--root", tmp, "--check-conservation", "--before-file", "before.md", "--after", "part1.md", "--after", "part2.md", "--json"])
+            self.assertEqual(rc_fail, 1)
+            self.assertEqual(json.loads(stdout.getvalue())["dropped_srcs"], ["SRC-0009"])
+
+            # With --allow-drop-skipped it passes with 100% valid SRC conservation
+            stdout = StringIO()
+            with redirect_stdout(stdout):
+                rc_pass = health.main(["--root", tmp, "--check-conservation", "--before-file", "before.md", "--after", "part1.md", "--after", "part2.md", "--allow-drop-skipped", "--json"])
+            self.assertEqual(rc_pass, 0)
+            res = json.loads(stdout.getvalue())
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["allowed_dropped_srcs"], ["SRC-0009"])
+
+            # Dropping a valid analyzed SRC always fails
+            part2.write_text("No citations here\n", encoding="utf-8")
+            stdout = StringIO()
+            with redirect_stdout(stdout):
+                rc_drop_valid = health.main(["--root", tmp, "--check-conservation", "--before-file", "before.md", "--after", "part1.md", "--after", "part2.md", "--allow-drop-skipped", "--json"])
+            self.assertEqual(rc_drop_valid, 1)
+            self.assertEqual(json.loads(stdout.getvalue())["dropped_srcs"], ["SRC-0002"])
+
+
 if __name__ == "__main__":
     unittest.main()

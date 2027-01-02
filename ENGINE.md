@@ -7,7 +7,7 @@ Immutable architectural reference for Open Episteme's topic- and model-agnostic 
 ## 1. Core Design Principles
 
 1. **Verifiable Provenance Without a Compiler:** Non-numerical sciences lack unit tests. Every factual claim must carry a deterministic `[SRC-xxxx, p. N]` locator checked at `0` LLM tokens by `tools/verify_citations.py` against an immutable, content-addressed archive (`raw/sources.jsonl`, `raw/md/`).
-2. **Volume Is Not Progress (Mechanical Backstops + Portfolio Health Telemetry):** Unbounded discovery creates retrieval rot and silent channel/band drift. `tools/batch_manifest.py` enforces WIP, hub-count, and open-question ceilings (`[BACKSTOP: DISCOVERY LOCKED]` forces consolidation), while `tools/corpus_health.py` runs at `0` LLM tokens to catch silent epistemic starvation (e.g., fast-signal or forecast shares collapsing), single-host path-of-least-resistance drift, control-doc staleness, oversized hubs, and metadata schema drift.
+2. **Volume Is Not Progress (Mechanical Backstops, Lossless Evidence vs. Concise Navigation & Portfolio Health Telemetry):** Unbounded discovery creates retrieval rot and silent channel/band drift. `tools/batch_manifest.py` enforces WIP, configurable hub-count, and open-question ceilings (`[BACKSTOP: DISCOVERY LOCKED]` forces consolidation) while separating editorial `triaged_skip` (`TIER C` off-topic) from technical `scrape_failed` (empty JS/SPA shells, 404s, broken captures). **Lossless Evidence vs. Concise Navigation Contract:** `kb/sources/` + `kb/metrics/` hold verbatim ground truth, and canonical topic hubs (`hub_directories`) form the **lossless thematic evidence layer**—never let a hub-count ceiling force lossy prose compression of dense multi-topic hubs; raise `max_primary_hubs` intentionally if needed and split oversized hubs (`> max_hub_kb`) losslessly while verifying `100%` unique-SRC conservation via `tools/corpus_health.py --check-conservation`. Reserve concise compression strictly for the **navigation layer** (`notes/LANDSCAPE_MAP.md` & downstream matrices), which always points down into canonical hubs. `tools/corpus_health.py` runs at `0` LLM tokens to catch silent epistemic starvation, single-host drift, control-doc and downstream synthesis-matrix staleness (`STALE_SYNTHESIS_MATRIX`), unlinked analyzed sources (`ORPHAN_ANALYZED_PRIMARY`), stale skipped-ID hub citations (`HUB_CITES_SKIPPED`), oversized hubs, and metadata schema drift.
 3. **Value-Add Primary Rule (1-Hop Replacement vs. Parallel Archival), Existing-KB Screening & Echo Collapse:** Screen existing `kb/` hubs before ingesting so new waves build atop archived primaries instead of re-harvesting solved ground. Replace pure derivative press/aggregator/consultancy recaps 1–2 hops upstream whenever the linked primary document, dataset, filing, or repository is publicly reachable. By contrast, archive **original analytical essays, Substacks, technical interviews, practitioner blogs, and original-reporting fast news** *directly as primaries* (`T3_FAST_SIGNAL` or `T2`, Band 2/3) whenever their synthesis, forecast, critique, or original reporting is the signal; optionally archive any missing load-bearing upstream document *alongside* (never *instead*) and link both via reciprocal `cites_same_primary_as` so each primary empirical claim is counted strictly once.
 4. **Verifiable Three-Band Epistemic Discipline + Optional Backstage Speculative Quarantine:**
    - **Band 1 — Hard Baseline (`[OBSERVED: SRC-xxxx, p. N]`, `T1`/`T2`):** Official statistics, legal/primary texts, audited filings, peer-reviewed/reproducible measurements, experimental telemetry.
@@ -32,7 +32,7 @@ Immutable architectural reference for Open Episteme's topic- and model-agnostic 
   3. Screen existing `kb/` before fanning out Depth-1 workers across orthogonal open-within-category tracks
      - Isolate fast-signal / non-academic channels from academic PDF sweeps
      - Apply Negative Anti-Drift Filter + Value-Add Primary Rule (replace derivative recaps 1-hop; keep original essays/news); escalate gated primaries
-  4. Run `Triage-Before-Extract` (`TIER A` extract | `TIER B` fold | `TIER C` -> `triaged_skip`)
+  4. Run `Triage-Before-Extract` (`TIER A` extract | `TIER B` fold | `TIER C` -> `triaged_skip` | empty SPA/404/broken capture -> `scrape_failed`)
   5. Parallel `Extractors` (single-writer `kb/sources/` + `kb/metrics/`) -> `verify_citations.py`
   6. Topic-partitioned `Analyzers` (strictly 1 writer/hub file) -> update canonical hubs
   7. Mandatory `mechanical_workhorse` `W6` Hygiene Audit (citations, YAML, cross-wake echoes, spot-checks)
@@ -40,9 +40,10 @@ Immutable architectural reference for Open Episteme's topic- and model-agnostic 
    ▼
 [DREAM CONSOLIDATION]
   1. Fix all `W6` `[HIGH]` and fixable `[MEDIUM]` catches; run single-writer `Organizer` (`.local/organizer.lock`)
-  2. Every `consolidation_every_dreams` (default 10–12) OR on `tools/corpus_health.py` bloat/staleness alert:
-     run a **Zero-Discovery Structural Consolidation Dream** (refresh inline `hypotheses.md` cards,
-     prune `_backlog.md` & `escalations.md`, split hubs > `max_hub_kb`, distill chronological `LANDSCAPE_MAP.md`)
+  2. Every `consolidation_every_dreams` (default 10–12) OR on `tools/corpus_health.py` bloat/orphan/staleness alert:
+     run a **Zero-Discovery Structural Consolidation Dream** (refresh inline `hypotheses.md` cards & downstream
+     synthesis matrices, resolve `ORPHAN_ANALYZED_PRIMARY` / `HUB_CITES_SKIPPED`, prune `_backlog.md` & `escalations.md`,
+     losslessly split hubs > `max_hub_kb` with `100%` SRC conservation via `--check-conservation`, distill chronological `LANDSCAPE_MAP.md`)
   3. Run `tools/verify_citations.py` (`kb/` + all `synthesis_docs`, `0` errors) + `tools/corpus_health.py`
   4. Every `red_team.cadence_dreams` Dreams: invoke stateless Red-Teamer (`GATEKEEPER_PERSONA.md`)
      -> returns 1 rival thesis, <= 2 concrete objections (locator + failure + reversal), 1 blind spot
